@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Percona-Lab/percona-load-generator-mongodb/resources"
 )
@@ -56,6 +57,73 @@ type CollectionDefinition struct {
 	// and for the operations inside a transaction. Such a collection sends
 	// every insert and find individually (no optimized batches).
 	OperationMix *OperationMix `json:"operationMix,omitempty"`
+	// Sequence, when set, gives the collection an integer key that grows
+	// with insertion: seeding writes 1..N, run-time inserts continue at
+	// N+1, and finds, updates and deletes pick a key from the whole range.
+	// Such a collection sends every insert and find individually.
+	Sequence *SequenceConfig `json:"sequence,omitempty"`
+}
+
+// DefaultSequenceDateWindowSeconds is the date window of a sequence's
+// dateField when dateWindowSeconds is not set (one year).
+const DefaultSequenceDateWindowSeconds = 365 * 24 * 3600
+
+// SequenceConfig is a collection's insertion-ordered integer key.
+type SequenceConfig struct {
+	// Field is the top-level field holding the key.
+	Field string `json:"field"`
+	// DateField, when set, is a top-level date field that follows the key:
+	// seeded documents get dates spread evenly over DateWindowSeconds ending
+	// at the wall-clock start of the seed (key 1 is the oldest), and
+	// run-time inserts get the wall-clock time of the insert.
+	DateField string `json:"dateField,omitempty"`
+	// DateWindowSeconds is the age of the first seeded key; 0 means
+	// DefaultSequenceDateWindowSeconds.
+	DateWindowSeconds int64 `json:"dateWindowSeconds,omitempty"`
+}
+
+// DateWindow is the configured date window, or the default.
+func (s SequenceConfig) DateWindow() time.Duration {
+	if s.DateWindowSeconds > 0 {
+		return time.Duration(s.DateWindowSeconds) * time.Second
+	}
+	return DefaultSequenceDateWindowSeconds * time.Second
+}
+
+func (s SequenceConfig) validate(fields map[string]CollectionField) error {
+	field := strings.TrimSpace(s.Field)
+	if field == "" {
+		return fmt.Errorf("sequence needs a field")
+	}
+	if field != s.Field || strings.ContainsAny(field, ".$") {
+		return fmt.Errorf("sequence field %q must be a top-level field name", s.Field)
+	}
+	if f, ok := fields[field]; ok {
+		switch strings.ToLower(f.Type) {
+		case "int", "integer", "int32", "long", "int64":
+		default:
+			return fmt.Errorf("sequence field %q is declared as %q; it must be an int or long", field, f.Type)
+		}
+	}
+	if s.DateField != "" {
+		if strings.TrimSpace(s.DateField) != s.DateField || strings.ContainsAny(s.DateField, ".$") {
+			return fmt.Errorf("sequence dateField %q must be a top-level field name", s.DateField)
+		}
+		if s.DateField == field {
+			return fmt.Errorf("sequence dateField must differ from the sequence field")
+		}
+		if f, ok := fields[s.DateField]; ok {
+			switch strings.ToLower(f.Type) {
+			case "date", "datetime":
+			default:
+				return fmt.Errorf("sequence dateField %q is declared as %q; it must be a date", s.DateField, f.Type)
+			}
+		}
+	}
+	if s.DateWindowSeconds < 0 {
+		return fmt.Errorf("sequence has a negative dateWindowSeconds")
+	}
+	return nil
 }
 
 // OperationMix is an operation type mix in percent (summing to 100).
@@ -246,6 +314,11 @@ func ValidateCollectionDefinitions(cols []CollectionDefinition) error {
 		}
 		if col.OperationMix != nil {
 			if err := col.OperationMix.validate(); err != nil {
+				return fmt.Errorf("collection %q: %w", col.DatabaseName+"."+col.Name, err)
+			}
+		}
+		if col.Sequence != nil {
+			if err := col.Sequence.validate(col.Fields); err != nil {
 				return fmt.Errorf("collection %q: %w", col.DatabaseName+"."+col.Name, err)
 			}
 		}

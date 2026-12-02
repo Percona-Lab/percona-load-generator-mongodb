@@ -5,6 +5,28 @@ For each new release, add a new `## vX.Y.Z` section at the top. The release work
 
 ---
 
+## v7.4.0 - Recency-skewed access over the whole collection
+
+Benchmark workloads where the newest data gets most of the traffic, such as a tiering proxy that keeps recent documents on fast storage ([#5](https://github.com/Percona-Lab/percona-load-generator-mongodb/issues/5), requested by [@zelmario](https://github.com/zelmario)).
+
+**New: Sequence keys**
+- A collection can declare `"sequence": {"field": "seq", "dateField": "created_at", "dateWindowSeconds": 94608000}`. Seeding writes keys 1..N; run-time inserts continue at N+1, N+2, ..., shared by all workers.
+- `"<int>"`, `"<long>"`, or `"<generated>"` on the key field picks a key between the lowest key and the highest acknowledged key, so finds, updates, and deletes reach every document without holding any in memory. Without queries for the collection, PLGM generates them on the key.
+- The date field follows the key: seeded dates are spread evenly over the window, ending at the wall-clock start of the seed; run-time inserts get the wall-clock time. This also holds with `random_seed`.
+- The share of picked keys older than 30, 90, and 365 days is shown in the CLI summary, on the dashboard (**Key age**), in the HTML report, in **Completed Runs**, and in **Compare Runs**.
+- PLGM creates an index on the key unless one is declared, and a run that cannot read the key range stops with an error.
+
+**New: `latest` access pattern**
+- `access_pattern.kind: latest` (YCSB's `requestdistribution=latest`): zipfian from the newest record, with `latest_theta` (default 0.99). Available in the Web UI and as `PLGM_ACCESS_PATTERN_LATEST_THETA`.
+
+**New: Relative dates in queries**
+- `"<now>"`, `"<now-7d>"`, `"<now+1h>"` in a filter become the wall-clock time when the operation is sent.
+
+**Notes**
+- A sequence collection sends inserts and finds individually (no optimized batches) and is not supported with deterministic traffic.
+
+---
+
 ## v7.3.0 - Oplog workloads
 
 Build a workload from the writes in an oplog and run it against any server, without keeping any value from the oplog. PLGM keeps your collection and field names and how often each insert, update, delete, and transaction ran, generates every value, and runs it as fast as the server allows.

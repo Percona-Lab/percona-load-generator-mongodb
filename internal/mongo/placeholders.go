@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/accesspattern"
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/config"
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/datagen"
 	"github.com/brianvoe/gofakeit/v6"
@@ -26,6 +27,11 @@ type placeholderOptions struct {
 	// col generates config.GeneratedValue placeholders that no existing
 	// record fills; nil generates a random string.
 	col *config.CollectionDefinition
+	// seq is the namespace's key sequence: a key placeholder on its field
+	// picks a key from the whole range by selector (usedKey records it).
+	seq      *keySequence
+	selector accesspattern.Selector
+	usedKey  bool
 }
 
 func newPlaceholderOptions(rng *rand.Rand, pool *RecordPool, namespace string, hitRate int) *placeholderOptions {
@@ -35,6 +41,7 @@ func newPlaceholderOptions(rng *rand.Rand, pool *RecordPool, namespace string, h
 		namespace: namespace,
 		hitRate:   hitRate,
 	}
+	po.seq, po.selector = pool.sequence(namespace)
 	if pool == nil || hitRate <= 0 || rng == nil || namespace == "" {
 		return po
 	}
@@ -127,6 +134,15 @@ func lookupField(record map[string]interface{}, fieldPath string) (interface{}, 
 }
 
 func (po *placeholderOptions) replacePlaceholder(fieldPath, placeholder string) interface{} {
+	if t, ok := parseRelativeNow(placeholder); ok {
+		return t
+	}
+	if po.seq != nil && isSequencePlaceholder(placeholder) && sequenceFieldPath(fieldPath) == po.seq.field {
+		if k, ok := po.seq.pick(po.selector, po.rng); ok {
+			po.usedKey = true
+			return k
+		}
+	}
 	if placeholder == config.GeneratedValue {
 		return po.generatedValue(fieldPath)
 	}
@@ -208,7 +224,7 @@ func processFilterPlaceholder(t map[string]interface{}, k string, po *placeholde
 func processRecursiveWithPool(v interface{}, rng *rand.Rand, pool *RecordPool, namespace string, hitRate int) bool {
 	po := newPlaceholderOptions(rng, pool, namespace, hitRate)
 	processFilterPlaceholders(v, po, "")
-	return po.useExisting
+	return po.useExisting || po.usedKey
 }
 
 // processRecursiveForCollection is processRecursiveWithPool that also
@@ -217,7 +233,7 @@ func processRecursiveForCollection(v interface{}, rng *rand.Rand, pool *RecordPo
 	po := newPlaceholderOptions(rng, pool, namespace, hitRate)
 	po.col = &col
 	processFilterPlaceholders(v, po, "")
-	return po.useExisting
+	return po.useExisting || po.usedKey
 }
 
 func processRecursive(v interface{}, rng *rand.Rand) {

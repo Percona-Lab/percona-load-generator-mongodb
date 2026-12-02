@@ -72,6 +72,31 @@ func sampleRunningTargets(plan *multitarget.Plan, current *stats.Collector, iter
 // transaction), and the chart
 // samples and heatmap windows after each target's cursor (all of them for a
 // stored run). It holds labels, never URIs.
+// ServerKeyAges is the key-age counts of one server of a run on several
+// servers.
+type ServerKeyAges struct {
+	Label   string            `json:"label"`
+	KeyAges *stats.KeyAgeView `json:"key_ages"`
+}
+
+// serverKeyAges returns the key ages of every server of plan that picked
+// sequence keys; nil for a run on one server or without picked keys.
+func serverKeyAges(plan *multitarget.Plan) []ServerKeyAges {
+	if plan == nil {
+		return nil
+	}
+	var out []ServerKeyAges
+	for _, t := range plan.Targets {
+		if t.Collector == nil {
+			continue
+		}
+		if v := t.Collector.KeyAges().View(); v != nil {
+			out = append(out, ServerKeyAges{Label: t.Label, KeyAges: v})
+		}
+	}
+	return out
+}
+
 func multiTargetSeries(plan *multitarget.Plan, since map[int]targetCursor) []map[string]any {
 	if plan == nil {
 		return nil
@@ -132,6 +157,9 @@ func multiTargetSeries(plan *multitarget.Plan, since map[int]targetCursor) []map
 			"chartHistory":   c.UIChartHistory(cur.chartSeq),
 			"latencyHeatmap": heat,
 		})
+		if v := c.KeyAges().View(); v != nil {
+			out[len(out)-1]["keyAges"] = v
+		}
 	}
 	return out
 }

@@ -127,6 +127,12 @@ access hides.
 - **Uniform**: every record equally likely.
 - **Zipfian**: power-law skew. Set **Zipfian Exponent (≥ 1.0)**; higher means more skew.
 - **Hotspot**: a small subset gets most traffic. Set **Hot Records (%)** and **Hot Traffic (%)**, for example 20% of records receiving 80% of traffic.
+- **Latest**: zipfian from the newest record, as YCSB's `requestdistribution=latest`. The most recently inserted record is the hottest, the hot set moves forward as inserts arrive, and a tail of traffic still reaches old records. Set **Theta (0–1)**; higher means more skew (default 0.99).
+
+Zipfian and hotspot make the *oldest* records hot. Without a collection
+`sequence`, every pattern picks from the record pool: the last
+`record_pool_max_size` inserted documents plus the bootstrap sample. To reach a
+whole collection, give it a [sequence key](./workloads.md#sequence-keys-recency-skewed-access-over-the-whole-collection).
 
 ```yaml
 access_pattern:
@@ -138,10 +144,14 @@ access_pattern:
   #   kind: hotspot
   #   hotspot_percent: 20        # share of records that are "hot"
   #   hotspot_traffic_percent: 80 # share of traffic to the hot set
+  # latest:
+  #   kind: latest
+  #   latest_theta: 0.99         # (0, 1); higher = more skew
 ```
 
 Env overrides: `PLGM_ACCESS_PATTERN_KIND`, `PLGM_ACCESS_PATTERN_ZIPFIAN_EXPONENT`,
-`PLGM_ACCESS_PATTERN_HOTSPOT_PERCENT`, `PLGM_ACCESS_PATTERN_HOTSPOT_TRAFFIC_PERCENT`.
+`PLGM_ACCESS_PATTERN_HOTSPOT_PERCENT`, `PLGM_ACCESS_PATTERN_HOTSPOT_TRAFFIC_PERCENT`,
+`PLGM_ACCESS_PATTERN_LATEST_THETA`.
 
 ## Latency Heatmap Over Time
 

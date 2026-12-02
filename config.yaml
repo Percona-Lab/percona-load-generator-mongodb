@@ -233,6 +233,11 @@ think_jitter_ms: 0
 #     kind: hotspot
 #     hotspot_percent: 20
 #     hotspot_traffic_percent: 80
+# Example latest (newest records hottest; see docs/workloads.md "Sequence Keys"
+# to cover a whole collection rather than the record pool):
+#   access_pattern:
+#     kind: latest
+#     latest_theta: 0.99
 access_pattern:
   kind: uniform
 

@@ -274,3 +274,35 @@ func TestMultiTargetWaitBetweenIterationsIsMarked(t *testing.T) {
 		}
 	}
 }
+
+func TestKeyAgesPerServer(t *testing.T) {
+	a, b := stats.NewCollector(), stats.NewCollector()
+	plan := &multitarget.Plan{Targets: []*multitarget.Target{{Index: 1, Label: "m8", Collector: a}, {Index: 2, Label: "m9", Collector: b}}}
+	if got := serverKeyAges(plan); got != nil {
+		t.Fatalf("server key ages without picked keys = %+v", got)
+	}
+	for _, s := range multiTargetSeries(plan, nil) {
+		if _, ok := s["keyAges"]; ok {
+			t.Fatalf("series has keyAges without picked keys: %v", s["label"])
+		}
+	}
+	a.RecordKeyAge(40 * 24 * time.Hour)
+	b.RecordKeyAge(time.Hour)
+	b.RecordKeyAge(time.Hour)
+	per := serverKeyAges(plan)
+	if len(per) != 2 || per[0].Label != "m8" || per[0].KeyAges.Older[0].Share != 1 || per[1].KeyAges.Picked != 2 || per[1].KeyAges.Older[0].Share != 0 {
+		t.Fatalf("server key ages = %+v", per)
+	}
+	series := multiTargetSeries(plan, nil)
+	if v, ok := series[1]["keyAges"].(*stats.KeyAgeView); !ok || v.Picked != 2 {
+		t.Fatalf("m9 series keyAges = %v", series[1]["keyAges"])
+	}
+	items := keyAgeReportItemsFor(a.KeyAges().View(), per)
+	if len(items) != 8 || items[0].Key != "Sequence keys picked (m8)" || items[5].Key != "Older than 30 days (m9)" || items[5].Value != "0.0%" {
+		t.Fatalf("report items = %v", items)
+	}
+	// One server: the run's own rows, without labels.
+	if items := keyAgeReportItemsFor(a.KeyAges().View(), per[:1]); len(items) != 4 || items[1].Key != "Older than 30 days" {
+		t.Fatalf("single-server report items = %v", items)
+	}
+}

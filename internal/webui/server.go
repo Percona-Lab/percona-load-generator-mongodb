@@ -1798,6 +1798,7 @@ func applyAccessPatternForm(cfg *config.AppConfig, r *http.Request) {
 		ZipfianExponent:       parseFloat(r.FormValue("access_pattern_zipfian_exponent"), 0),
 		HotspotPercent:        parseInt(r.FormValue("access_pattern_hotspot_percent"), 0),
 		HotspotTrafficPercent: parseInt(r.FormValue("access_pattern_hotspot_traffic_percent"), 0),
+		LatestTheta:           parseFloat(r.FormValue("access_pattern_latest_theta"), 0),
 	}
 }
 
@@ -2132,10 +2133,41 @@ func (s *WebServer) handleStats(w http.ResponseWriter, r *http.Request) {
 	if g := collector.GeneratedTraffic(); g != nil {
 		statsResp["generatedTraffic"] = g
 	}
+	if v := collector.KeyAges().View(); v != nil {
+		statsResp["keyAges"] = v
+	}
 	if oplogRun != nil {
 		statsResp["oplogWorkload"] = newOplogRunSummary(oplogRun)
 	}
 	json.NewEncoder(w).Encode(statsResp)
+}
+
+// keyAgeReportItems are the report rows of the key-age counts (none when no
+// sequence key was picked).
+func keyAgeReportItems(v *stats.KeyAgeView) []report.KV {
+	if v == nil {
+		return nil
+	}
+	items := []report.KV{{Key: "Sequence keys picked", Value: strconv.FormatUint(v.Picked, 10)}}
+	for _, b := range v.Older {
+		items = append(items, report.KV{Key: fmt.Sprintf("Older than %d days", b.Days), Value: fmt.Sprintf("%.1f%%", 100*b.Share)})
+	}
+	return items
+}
+
+// keyAgeReportItemsFor is keyAgeReportItems of a run's key ages, with one
+// set of rows per server when servers holds several servers.
+func keyAgeReportItemsFor(run *stats.KeyAgeView, servers []ServerKeyAges) []report.KV {
+	if len(servers) < 2 {
+		return keyAgeReportItems(run)
+	}
+	var items []report.KV
+	for _, sv := range servers {
+		for _, kv := range keyAgeReportItems(sv.KeyAges) {
+			items = append(items, report.KV{Key: kv.Key + " (" + sv.Label + ")", Value: kv.Value})
+		}
+	}
+	return items
 }
 
 func chartSinceParam(r *http.Request) int {
@@ -2255,6 +2287,7 @@ func (s *WebServer) buildReportData() report.ReportData {
 			apSummary = sel.Summary()
 		}
 		data.AccessPatternItems = []report.KV{{Key: "Access Pattern", Value: apSummary}}
+		data.AccessPatternItems = append(data.AccessPatternItems, keyAgeReportItemsFor(collector.KeyAges().View(), serverKeyAges(plan))...)
 
 		data.DurationSeconds = parseDurationSeconds(cfg.Duration)
 	}

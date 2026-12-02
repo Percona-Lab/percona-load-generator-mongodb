@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseCollectionsBytes(t *testing.T) {
@@ -195,5 +196,43 @@ func TestValidateCollectionDefinitionsRejectsNestedInvalidRanges(t *testing.T) {
 	err := ValidateCollectionDefinitions(cols)
 	if err == nil || !strings.Contains(err.Error(), "invalid minLength/maxLength") {
 		t.Fatalf("expected nested minLength/maxLength validation error, got %v", err)
+	}
+}
+
+func TestValidateCollectionDefinitionsSequence(t *testing.T) {
+	fields := map[string]CollectionField{
+		"seq":        {Type: "long"},
+		"created_at": {Type: "date"},
+		"name":       {Type: "string"},
+	}
+	col := func(s SequenceConfig) []CollectionDefinition {
+		return []CollectionDefinition{{DatabaseName: "d", Name: "c", Fields: fields, Sequence: &s}}
+	}
+	ok := []SequenceConfig{
+		{Field: "seq"},
+		{Field: "seq", DateField: "created_at", DateWindowSeconds: 3 * 365 * 86400},
+		{Field: "undeclared", DateField: "also_undeclared"},
+	}
+	for _, s := range ok {
+		if err := ValidateCollectionDefinitions(col(s)); err != nil {
+			t.Fatalf("%+v rejected: %v", s, err)
+		}
+	}
+	bad := map[string]SequenceConfig{
+		"empty field":       {},
+		"nested field":      {Field: "a.b"},
+		"string key":        {Field: "name"},
+		"non-date field":    {Field: "seq", DateField: "name"},
+		"same field":        {Field: "seq", DateField: "seq"},
+		"negative window":   {Field: "seq", DateWindowSeconds: -1},
+		"nested date field": {Field: "seq", DateField: "x.y"},
+	}
+	for name, s := range bad {
+		if err := ValidateCollectionDefinitions(col(s)); err == nil {
+			t.Fatalf("%s: %+v accepted", name, s)
+		}
+	}
+	if got := (SequenceConfig{}).DateWindow(); got != 365*24*time.Hour {
+		t.Fatalf("default DateWindow = %v", got)
 	}
 }

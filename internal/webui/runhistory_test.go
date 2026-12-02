@@ -7,12 +7,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/config"
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/db"
+	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/report"
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/stats"
 	driverMongo "go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -248,5 +250,37 @@ func TestRunHistoryReportOpensInlineOrDownloads(t *testing.T) {
 		if rec.Code != http.StatusOK || rec.Header().Get("Content-Disposition") != want || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
 			t.Fatalf("%s: %d %v", target, rec.Code, rec.Header())
 		}
+	}
+}
+
+func TestStoredRunsKeepKeyAgesOnlyWhenKeysWerePicked(t *testing.T) {
+	cfg := &config.AppConfig{}
+	if _, ok := redactRunConfig(cfg, "standard")["access_pattern"]; ok {
+		t.Fatal("a uniform run stores access_pattern")
+	}
+	cfg.AccessPattern.Kind = "Latest"
+	if got := redactRunConfig(cfg, "standard")["access_pattern"]; got != "latest" {
+		t.Fatalf("access_pattern = %v, want latest", got)
+	}
+
+	c := stats.NewCollector()
+	s := &WebServer{}
+	if _, ok := dashboardStats(s, c, nil, nil, 0)["keyAges"]; ok {
+		t.Fatal("keyAges stored without picked keys")
+	}
+	if got := reportFromDashboard(&RunDashboard{}).AccessPatternItems; len(got) != 0 {
+		t.Fatalf("report items without key ages = %v", got)
+	}
+	c.RecordKeyAge(40 * 24 * time.Hour)
+	c.RecordKeyAge(time.Hour)
+	if v, ok := dashboardStats(s, c, nil, nil, 0)["keyAges"].(*stats.KeyAgeView); !ok || v.Picked != 2 || v.Older[0].Share != 0.5 {
+		t.Fatalf("keyAges = %+v", v)
+	}
+	snap := &RunDashboard{RunSummary: RunSummary{KeyAges: c.KeyAges().View()}, Config: map[string]any{"access_pattern": "latest"}}
+	items := reportFromDashboard(snap).AccessPatternItems
+	want := []report.KV{{Key: "Access Pattern", Value: "latest"}, {Key: "Sequence keys picked", Value: "2"},
+		{Key: "Older than 30 days", Value: "50.0%"}, {Key: "Older than 90 days", Value: "0.0%"}, {Key: "Older than 365 days", Value: "0.0%"}}
+	if !reflect.DeepEqual(items, want) {
+		t.Fatalf("report items = %v, want %v", items, want)
 	}
 }

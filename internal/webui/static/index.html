@@ -2749,6 +2749,12 @@
                 <div id="generatedTrafficBody" class="insights-status-line"></div>
             </div>
 
+            <div id="keyAgeCard" class="mat-card" style="display:none; margin-top: 16px;">
+                <div class="mat-card-title">Key age</div>
+                <div class="settings-help">Sequence keys picked by finds, updates, and deletes, by the age of their document.</div>
+                <div id="keyAgeBody" class="insights-status-line"></div>
+            </div>
+
             <div id="multiTargetCard" class="mat-card" style="display:none; margin-top: 16px;">
                 <div class="mat-card-title">Multi-target replay</div>
                 <div id="multiTargetSummary" class="insights-status-line"></div>
@@ -3452,7 +3458,14 @@
                                     <option value="uniform">Uniform (every record equally likely)</option>
                                     <option value="zipfian">Zipfian (power-law skew)</option>
                                     <option value="hotspot">Hotspot (small subset gets most traffic)</option>
+                                    <option value="latest">Latest (newest records get most traffic)</option>
                                 </select>
+                            </div>
+                            <div class="ap-group" data-ap="latest" style="display:none;">
+                                <div class="settings-help">Zipfian from the newest record (YCSB "latest"). On a collection with a <code>sequence</code> key it covers every key, not only the record pool.</div>
+                                <div class="grid-3">
+                                    <div class="form-group"><label>Theta (0&ndash;1)</label><input class="f-xs" type="number" step="0.01" name="access_pattern_latest_theta" value="0.99" min="0.01" max="0.99"></div>
+                                </div>
                             </div>
                             <div class="ap-group" data-ap="zipfian" style="display:none;">
                                 <div class="grid-3">
@@ -7843,16 +7856,23 @@
 
         // Settings that differ between the selected stored runs.
         const CMP_SETTINGS = [['mode', 'mode'], ['concurrency', 'workers'], ['duration', 'duration'], ['iterations', 'iterations'], ['documents_count', 'documents'], ['default_workload', 'workload'], ['load_profile', 'load profile'],
-            ['find_percent', 'find %'], ['update_percent', 'update %'], ['insert_percent', 'insert %'], ['delete_percent', 'delete %'], ['aggregate_percent', 'aggregate %'], ['deterministic', 'deterministic'], ['replay_mode', 'replay mode']];
+            ['find_percent', 'find %'], ['update_percent', 'update %'], ['insert_percent', 'insert %'], ['delete_percent', 'delete %'], ['aggregate_percent', 'aggregate %'], ['deterministic', 'deterministic'], ['replay_mode', 'replay mode'], ['access_pattern', 'access pattern', 'uniform']];
         function cmpDifferences(runIds) {
             const cfgs = runIds.map(id => { const snap = cmp.cache.get(id); return snap && snap.config ? { id, label: (snap.label || id), cfg: snap.config } : null; }).filter(Boolean);
             if (cfgs.length < 2) return '';
             const show = v => v === undefined || v === null || v === '' ? '—' : String(v);
-            const diffs = CMP_SETTINGS.map(([key, name]) => {
-                const vals = cfgs.map(c => show(c.cfg[key]));
+            const diffs = CMP_SETTINGS.map(([key, name, dflt]) => {
+                const vals = cfgs.map(c => show(c.cfg[key] == null && dflt ? dflt : c.cfg[key]));
                 return new Set(vals).size > 1 ? `${name}: ${vals.join(' vs ')}` : '';
             }).filter(Boolean);
-            return diffs.length ? 'Settings that differ: ' + diffs.join(' · ') : 'The runs used the same settings, so differences come from the servers or the environment.';
+            const text = diffs.length ? 'Settings that differ: ' + diffs.join(' · ') : 'The runs used the same settings, so differences come from the servers or the environment.';
+            const ages = cfgs.flatMap(c => {
+                const snap = cmp.cache.get(c.id);
+                const per = keyAgeServers(snap.server_key_ages);
+                if (per.length) return per.map(s => `${c.label} (${s.label}): ${keyAgeShares(s.key_ages)}`);
+                return snap.key_ages && snap.key_ages.picked ? [`${c.label}: ${keyAgeShares(snap.key_ages)}`] : [];
+            });
+            return ages.length ? `${text} Key age: ${ages.join('; ')}.` : text;
         }
 
         // Sweep results: one row per worker count of each stored sweep, so the
@@ -8171,6 +8191,36 @@
                 'Two complete runs with the same fingerprint sent the same commands, with the same values, in the same order per worker. Cross-worker interleaving, server-generated values, and results on different data can still differ.'
             ];
             body.innerHTML = lines.map(l => `<div>${l}</div>`).join('');
+            card.style.display = '';
+        }
+
+        // Share of picked sequence keys older than 30, 90 and 365 days;
+        // hidden for runs without a collection sequence.
+        function keyAgeShares(ka) {
+            return (ka.older || []).map(b => `${(100 * Number(b.share || 0)).toFixed(1)}% older than ${Number(b.days)} days`).join(' · ');
+        }
+        // Per-server key ages ({label, key_ages}) of a run on several
+        // servers, or [] when there is one server.
+        function keyAgeServers(servers) {
+            const list = (servers || []).filter(s => s.key_ages && s.key_ages.picked);
+            return list.length > 1 ? list : [];
+        }
+        function renderKeyAges(ka, servers) {
+            const card = document.getElementById('keyAgeCard');
+            const body = document.getElementById('keyAgeBody');
+            if (!card || !body) return;
+            const per = keyAgeServers(servers);
+            if (per.length) {
+                body.innerHTML = per.map(s => `<div class="key-age-server"><strong>${escHtml(s.label)}:</strong> ${escHtml(keyAgeShares(s.key_ages))} (${Number(s.key_ages.picked).toLocaleString()} keys picked)</div>`).join('');
+                card.style.display = '';
+                return;
+            }
+            if (!ka || !ka.picked) {
+                card.style.display = 'none';
+                body.textContent = '';
+                return;
+            }
+            body.innerHTML = `<div><strong id="keyAgeShares">${escHtml(keyAgeShares(ka))}</strong></div><div>${Number(ka.picked).toLocaleString()} keys picked</div>`;
             card.style.display = '';
         }
 
@@ -10104,6 +10154,7 @@
 
         function applyLiveStats(stats) {
                         if (!historicalView && handleSweepStats(stats)) return;
+                        renderKeyAges(stats.keyAges, (stats.targets || []).filter(t => t.keyAges).map(t => ({ label: t.label, key_ages: t.keyAges })));
                         if (!historicalView) setRunModeLock(!!stats.isRunning || !!(stats.sweep && stats.sweep.active));
                         if (stats.lastError && stats.lastError !== lastRuntimeErrorShown) {
                             lastRuntimeErrorShown = stats.lastError;
@@ -11632,6 +11683,10 @@
             const dur = run.duration_sec == null ? '—' : formatTime(run.duration_sec);
             const ops = run.total_ops == null ? 'ops not stored' : (Number(run.total_ops).toLocaleString() + ' ops');
             const lat = run.avg_latency_ms == null ? 'latency not stored' : (Number(run.avg_latency_ms).toFixed(2) + ' ms avg');
+            const perServer = keyAgeServers(run.server_key_ages);
+            const keyAges = perServer.length
+                ? perServer.map(s => `<div class="history-sub">Keys on ${escHtml(s.label)}: ${escHtml(keyAgeShares(s.key_ages))}</div>`).join('')
+                : (run.key_ages && run.key_ages.picked ? `<div class="history-sub">Keys: ${escHtml(keyAgeShares(run.key_ages))}</div>` : '');
             const status = (run.status || 'unknown') + (run.outdated ? ' · outdated' : '') + (run.pinned ? ' · pinned' : '');
             const broken = run.status === 'damaged' || run.status === 'unsupported';
             const statusClass = (broken || run.status === 'failed') ? 'status-bad' : (run.outdated ? 'status-warn' : (run.status === 'completed' ? 'status-ok' : ''));
@@ -11641,7 +11696,7 @@
                 + `<a class="btn btn-flat btn-small" href="${reportURL}?download=1" download="plgm-report-${escHtml(run.id)}.html">Download<span class="sr-only"> HTML report</span></a>`;
             const cmpBtn = broken ? '' : `<button type="button" class="btn btn-flat btn-small" onclick="compareFromHistory('${escHtml(run.id)}'${run.sweep ? `, '${escHtml(run.sweep.id)}'` : ''})" title="${run.sweep ? 'Open Compare Runs with every run of this sweep selected, and the sweep results table' : 'Open this run on the Compare Runs tab'}">${run.sweep ? 'Compare sweep' : 'Compare'}</button>`;
             const pin = broken ? '' : `<button type="button" class="btn btn-flat btn-small" onclick="pinHistoricalRun('${escHtml(run.id)}', ${run.pinned ? 'false' : 'true'})">${run.pinned ? 'Unpin' : 'Pin'}</button>`;
-            return `<tr><td data-label="Run"><strong>${escHtml(run.label || run.id)}</strong><div class="history-sub">${escHtml(run.id)}</div>${run.sweep ? `<div class="history-sub">Sweep run ${Number(run.sweep.level)} of ${Number(run.sweep.levels)} · ${Number(run.sweep.workers)} workers</div>` : ''}</td><td data-label="When">${escHtml(when)}<div class="history-sub">${escHtml(dur)}</div></td><td data-label="Mode">${escHtml(runModeNames[run.mode] || run.mode || '—')}</td><td data-label="Status"><span class="status-chip ${statusClass}">${escHtml(status)}</span>${run.error ? `<div class="history-sub">${escHtml(run.error)}</div>` : ''}</td><td data-label="Summary">${escHtml(ops)}<div class="history-sub">${escHtml(lat)}</div></td><td data-label="Actions"><div class="history-actions">${open}${cmpBtn}${report}${pin}</div></td></tr>`;
+            return `<tr><td data-label="Run"><strong>${escHtml(run.label || run.id)}</strong><div class="history-sub">${escHtml(run.id)}</div>${run.sweep ? `<div class="history-sub">Sweep run ${Number(run.sweep.level)} of ${Number(run.sweep.levels)} · ${Number(run.sweep.workers)} workers</div>` : ''}</td><td data-label="When">${escHtml(when)}<div class="history-sub">${escHtml(dur)}</div></td><td data-label="Mode">${escHtml(runModeNames[run.mode] || run.mode || '—')}</td><td data-label="Status"><span class="status-chip ${statusClass}">${escHtml(status)}</span>${run.error ? `<div class="history-sub">${escHtml(run.error)}</div>` : ''}</td><td data-label="Summary">${escHtml(ops)}<div class="history-sub">${escHtml(lat)}</div>${keyAges}</td><td data-label="Actions"><div class="history-actions">${open}${cmpBtn}${report}${pin}</div></td></tr>`;
         }
 
         function pinHistoricalRun(id, pinned) {

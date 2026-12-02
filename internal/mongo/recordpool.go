@@ -26,6 +26,9 @@ type RecordPool struct {
 	maxSize  int
 	pools    map[string][]map[string]interface{}
 	selector accesspattern.Selector
+	// sequences holds the key sequence of each namespace whose collection
+	// has one (config.SequenceConfig).
+	sequences map[string]*keySequence
 }
 
 func NewRecordPool(maxSize int) *RecordPool {
@@ -54,6 +57,45 @@ func (rp *RecordPool) SetSelector(sel accesspattern.Selector) {
 	rp.selector = sel
 }
 
+// SetSequence registers the key sequence of namespace.
+func (rp *RecordPool) SetSequence(namespace string, seq *keySequence) {
+	if rp == nil || namespace == "" {
+		return
+	}
+	rp.mu.Lock()
+	defer rp.mu.Unlock()
+	if rp.sequences == nil {
+		rp.sequences = make(map[string]*keySequence)
+	}
+	rp.sequences[namespace] = seq
+}
+
+// sequence returns the key sequence of namespace and the access-pattern
+// selector, or a nil sequence when the collection has none.
+func (rp *RecordPool) sequence(namespace string) (*keySequence, accesspattern.Selector) {
+	if rp == nil {
+		return nil, nil
+	}
+	rp.mu.RLock()
+	defer rp.mu.RUnlock()
+	return rp.sequences[namespace], rp.selector
+}
+
+// stampSequence gives each document about to be inserted into namespace the
+// next key (and insert date) of its sequence, if it has one.
+func (rp *RecordPool) stampSequence(namespace string, docs ...interface{}) {
+	seq, _ := rp.sequence(namespace)
+	if seq == nil {
+		return
+	}
+	now := time.Now()
+	for _, d := range docs {
+		if doc, ok := d.(map[string]interface{}); ok {
+			seq.stamp(doc, now)
+		}
+	}
+}
+
 func collectionNamespace(db *mongo.Database, col config.CollectionDefinition) string {
 	dbName := strings.TrimSpace(col.DatabaseName)
 	if dbName == "" && db != nil {
@@ -80,6 +122,9 @@ func (rp *RecordPool) Add(namespace string, doc map[string]interface{}) {
 	snap := snapshotDocument(doc)
 	if snap == nil || namespace == "" {
 		return
+	}
+	if seq, _ := rp.sequence(namespace); seq != nil {
+		seq.ack(doc)
 	}
 	rp.mu.Lock()
 	defer rp.mu.Unlock()

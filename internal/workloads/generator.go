@@ -30,12 +30,9 @@ func GenerateFallbackUpdateWithFaker(col config.CollectionDefinition, faker *gof
 	if isFlightSchema(col) {
 		return GenerateDefaultUpdate(faker.Rand)
 	}
-	if len(col.Fields) == 0 {
+	keys := updatableFields(col)
+	if len(keys) == 0 {
 		return map[string]interface{}{"$set": map[string]interface{}{"updated_at": faker.Rand.Int63()}}
-	}
-	keys := make([]string, 0, len(col.Fields))
-	for k := range col.Fields {
-		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	field := keys[faker.Rand.Intn(len(keys))]
@@ -60,16 +57,25 @@ func generateGenericDocument(col config.CollectionDefinition, faker *gofakeit.Fa
 	return doc
 }
 
+// updatableFields are the fields a generated update may $set: all but a
+// sequence's key and date, which must keep following insertion order.
+func updatableFields(col config.CollectionDefinition) []string {
+	keys := make([]string, 0, len(col.Fields))
+	for k := range col.Fields {
+		if s := col.Sequence; s != nil && (k == s.Field || k == s.DateField) {
+			continue
+		}
+		keys = append(keys, k)
+	}
+	return keys
+}
+
 func generateGenericUpdate(col config.CollectionDefinition, rng *rand.Rand) map[string]interface{} {
-	if len(col.Fields) == 0 {
+	keys := updatableFields(col)
+	if len(keys) == 0 {
 		return map[string]interface{}{
 			"$set": map[string]interface{}{"updated_at": rng.Int63()},
 		}
-	}
-
-	keys := make([]string, 0, len(col.Fields))
-	for k := range col.Fields {
-		keys = append(keys, k)
 	}
 	randomField := keys[rng.Intn(len(keys))]
 	fieldDef := col.Fields[randomField]

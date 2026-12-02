@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/accesspattern"
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/config"
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/multitarget"
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/report"
@@ -60,6 +61,12 @@ type RunSummary struct {
 	Unavailable    []string `json:"unavailable,omitempty"`
 	// Sweep is set on every run of a concurrency sweep.
 	Sweep *SweepTag `json:"sweep,omitempty"`
+	// KeyAges is set when finds, updates, or deletes picked sequence keys:
+	// the share of them older than 30, 90, and 365 days.
+	KeyAges *stats.KeyAgeView `json:"key_ages,omitempty"`
+	// ServerKeyAges holds every server's key ages on a run on several
+	// servers (KeyAges is then the reference server's).
+	ServerKeyAges []ServerKeyAges `json:"server_key_ages,omitempty"`
 }
 
 // RunDashboard is one completed run, enough to reopen its dashboard without
@@ -490,6 +497,7 @@ func (s *WebServer) captureDashboardLocked() *RunDashboard {
 			StartedAt: started.UTC().Format(time.RFC3339), CompletedAt: completed.UTC().Format(time.RFC3339),
 			DurationSec: duration, ActiveSec: activeSec, TotalOps: &total, AvgLatencyMs: avg, P95LatencyMs: p95,
 			Error: s.LastError, InsightsStatus: insightsStatus, Unavailable: unavailable, Sweep: s.sweep.tag(),
+			KeyAges: collector.KeyAges().View(), ServerKeyAges: serverKeyAges(s.multiTarget),
 		},
 		Config: redactRunConfig(cfg, mode),
 		Stats:  dashboardStats(s, collector, charts, duration, total),
@@ -588,6 +596,10 @@ func redactRunConfig(cfg *config.AppConfig, mode string) map[string]any {
 	out["explain_enabled"] = cfg.InsightsExplainEnabled
 	out["run_label"] = cfg.TrendRunLabel
 	out["sharding_mode"] = cfg.ShardingMode
+	// Only a skewed pattern is stored, so default runs store what they did.
+	if k := cfg.AccessPattern.NormalizedKind(); k != accesspattern.KindUniform {
+		out["access_pattern"] = string(k)
+	}
 	if n := len(cfg.WorkloadReplayTargets); n > 0 {
 		labels := make([]string, 0, n)
 		for _, t := range cfg.WorkloadReplayTargets {
@@ -649,6 +661,9 @@ func dashboardStats(s *WebServer, collector *stats.Collector, charts []stats.UIC
 	}
 	if g := collector.GeneratedTraffic(); g != nil {
 		statsOut["generatedTraffic"] = g
+	}
+	if v := collector.KeyAges().View(); v != nil {
+		statsOut["keyAges"] = v
 	}
 	if mt := multiTargetStatus(s.multiTarget); mt != nil {
 		statsOut["multi_target"] = mt
@@ -820,6 +835,13 @@ func reportFromDashboard(snap *RunDashboard) report.ReportData {
 	}
 	if sum, ok := storedOplogRunSummary(snap.Config); ok {
 		data.OplogItems, data.OplogNotes = sum.reportItems()
+	}
+	if items := keyAgeReportItemsFor(snap.KeyAges, snap.ServerKeyAges); len(items) > 0 {
+		ap := "uniform" // only a skewed pattern is stored
+		if v, ok := snap.Config["access_pattern"]; ok {
+			ap = fmt.Sprint(v)
+		}
+		data.AccessPatternItems = append([]report.KV{{Key: "Access Pattern", Value: ap}}, items...)
 	}
 	if len(snap.Insights) == 0 {
 		if !containsNotice(data.Warnings, analysisUnavailable) {

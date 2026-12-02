@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/config"
+	"github.com/brianvoe/gofakeit/v6"
 )
 
 func TestGenerateDocumentSelectsWorkloadPath(t *testing.T) {
@@ -87,5 +88,27 @@ func TestRandomPassengersSeatUniqueness(t *testing.T) {
 			t.Fatalf("duplicate seat assignment detected: %s", seat)
 		}
 		seenSeats[seat] = true
+	}
+}
+
+func TestFallbackUpdatesNeverSetSequenceFields(t *testing.T) {
+	col := config.CollectionDefinition{
+		Fields: map[string]config.CollectionField{
+			"seq": {Type: "long"}, "created_at": {Type: "date"}, "payload": {Type: "string"},
+		},
+		Sequence: &config.SequenceConfig{Field: "seq", DateField: "created_at"},
+	}
+	rng := rand.New(rand.NewSource(1))
+	for i := 0; i < 200; i++ {
+		for _, u := range []map[string]interface{}{GenerateFallbackUpdate(col, nil, rng), GenerateFallbackUpdateWithFaker(col, &gofakeit.Faker{Rand: rng})} {
+			set := u["$set"].(map[string]interface{})
+			if _, ok := set["payload"]; !ok || len(set) != 1 {
+				t.Fatalf("update = %v, want $set of payload only", u)
+			}
+		}
+	}
+	only := config.CollectionDefinition{Fields: map[string]config.CollectionField{"seq": {Type: "long"}}, Sequence: &config.SequenceConfig{Field: "seq"}}
+	if set := GenerateFallbackUpdate(only, nil, rng)["$set"].(map[string]interface{}); set["updated_at"] == nil {
+		t.Fatalf("update of a key-only collection = %v, want updated_at", set)
 	}
 }

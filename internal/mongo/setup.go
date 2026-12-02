@@ -46,7 +46,19 @@ func SeedProgressFrom(ctx context.Context) SeedProgressFunc {
 
 func InsertRandomDocuments(ctx context.Context, db *mongo.Database, col config.CollectionDefinition, count int, cfg *config.AppConfig) error {
 	collection := db.Client().Database(col.DatabaseName).Collection(col.Name)
-	return insertRandomDocuments(ctx, col, count, cfg, func(ctx context.Context, batch []interface{}) error {
+	// A sequence continues after the highest key already present (1 for an
+	// empty or freshly dropped collection).
+	var seqBase int64
+	if col.Sequence != nil && count > 0 {
+		readCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		k, err := highestKey(readCtx, collection, *col.Sequence)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("read the highest %q key of %s.%s: %w", col.Sequence.Field, col.DatabaseName, col.Name, err)
+		}
+		seqBase = k
+	}
+	return insertRandomDocumentsFrom(ctx, col, count, cfg, seqBase, func(ctx context.Context, batch []interface{}) error {
 		_, err := collection.InsertMany(ctx, batch)
 		return err
 	})
@@ -55,6 +67,14 @@ func InsertRandomDocuments(ctx context.Context, db *mongo.Database, col config.C
 // insertRandomDocuments keeps generation serial and dispatches owned batches to
 // concurrent writers. insertBatch must not retain a batch after returning.
 func insertRandomDocuments(ctx context.Context, col config.CollectionDefinition, count int, cfg *config.AppConfig, insertBatch func(context.Context, []interface{}) error) error {
+	return insertRandomDocumentsFrom(ctx, col, count, cfg, 0, insertBatch)
+}
+
+// insertRandomDocumentsFrom is insertRandomDocuments for a collection whose
+// sequence (if any) already holds keys up to seqBase: the documents get keys
+// seqBase+1..seqBase+count and dates spread evenly over the sequence's date
+// window, ending at the wall-clock start of the seed.
+func insertRandomDocumentsFrom(ctx context.Context, col config.CollectionDefinition, count int, cfg *config.AppConfig, seqBase int64, insertBatch func(context.Context, []interface{}) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -82,6 +102,7 @@ func insertRandomDocuments(ctx context.Context, col config.CollectionDefinition,
 	// Without a drop a repeated seed would collide with the earlier _ids.
 	seededIDs := cfg.RandomSeed != 0 && cfg.DropCollections
 	ns := col.DatabaseName + "." + col.Name
+	seedStart := time.Now()
 
 	modu := max(1, count/10)
 	nextLogTarget := modu
@@ -137,6 +158,12 @@ generate:
 			if seededIDs {
 				if _, ok := doc["_id"]; !ok {
 					doc["_id"] = seededDocumentID(cfg.RandomSeed, ns, generated+i)
+				}
+			}
+			if seq := col.Sequence; seq != nil {
+				doc[seq.Field] = seqBase + int64(generated+i+1)
+				if seq.DateField != "" {
+					doc[seq.DateField] = seededKeyDate(seedStart, seq.DateWindow(), generated+i, count)
 				}
 			}
 			batch = append(batch, doc)
@@ -239,8 +266,27 @@ func CreateCollectionsFromConfig(ctx context.Context, db *mongo.Database, cfg *c
 	return nil
 }
 
+// withSequenceIndex returns col's indexes plus an ascending index on its
+// sequence key when no declared index starts with that field: every run
+// sorts on the key to find the key range.
+func withSequenceIndex(col config.CollectionDefinition) []config.IndexDefinition {
+	if col.Sequence == nil {
+		return col.Indexes
+	}
+	for _, idx := range col.Indexes {
+		if len(idx.Keys) > 0 && idx.Keys[0].Field == col.Sequence.Field {
+			if _, typed := idx.Keys[0].Value.(string); !typed && idx.PartialFilterExpression == nil && !idx.Sparse {
+				return col.Indexes
+			}
+		}
+	}
+	out := append([]config.IndexDefinition(nil), col.Indexes...)
+	return append(out, config.IndexDefinition{Keys: config.IndexKeys{{Field: col.Sequence.Field, Value: int32(1)}}})
+}
+
 func CreateIndexesFromConfig(ctx context.Context, db *mongo.Database, cfg *config.CollectionsFile) error {
 	for _, col := range cfg.Collections {
+		col.Indexes = withSequenceIndex(col)
 		if len(col.Indexes) == 0 {
 			continue
 		}

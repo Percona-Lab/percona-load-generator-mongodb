@@ -1,6 +1,7 @@
 package accesspattern
 
 import (
+	"math"
 	"math/rand"
 	"testing"
 )
@@ -146,5 +147,75 @@ func TestHotspotEdgeCases(t *testing.T) {
 func TestUnknownKindFails(t *testing.T) {
 	if _, err := Compile(Config{Kind: "bogus"}); err == nil {
 		t.Fatalf("expected unknown kind to fail")
+	}
+}
+
+func TestLatestFavorsNewestIndices(t *testing.T) {
+	sel, err := Compile(Config{Kind: "latest"})
+	if err != nil {
+		t.Fatalf("Compile latest error = %v", err)
+	}
+	if sel.Kind() != KindLatest {
+		t.Fatalf("Kind = %q, want latest", sel.Kind())
+	}
+	rng := rand.New(rand.NewSource(7))
+	const n, draws = 100000, 200000
+	newest, top1pct, bottomHalf := 0, 0, 0
+	for i := 0; i < draws; i++ {
+		idx := sel.Index(n, rng)
+		if idx < 0 || idx >= n {
+			t.Fatalf("latest index %d out of range", idx)
+		}
+		if idx == n-1 {
+			newest++
+		}
+		if idx >= n-n/100 {
+			top1pct++
+		}
+		if idx < n/2 {
+			bottomHalf++
+		}
+	}
+	// zipfian theta 0.99 over 1e5: P(rank 0) ~ 1/zeta(n) ~ 0.08, the newest
+	// 1% ~ 0.6, and the older half still gets a tail of a few percent.
+	if share := float64(newest) / draws; share < 0.05 || share > 0.12 {
+		t.Fatalf("newest index share = %.3f, want ~0.08", share)
+	}
+	if share := float64(top1pct) / draws; share < 0.5 || share > 0.75 {
+		t.Fatalf("newest 1%% share = %.3f, want ~0.6", share)
+	}
+	if bottomHalf == 0 || float64(bottomHalf)/draws > 0.1 {
+		t.Fatalf("older half share = %d/%d, want a small non-zero tail", bottomHalf, draws)
+	}
+}
+
+func TestLatestSmallRangesAndValidation(t *testing.T) {
+	sel, _ := Compile(Config{Kind: "latest", LatestTheta: 0.5})
+	rng := rand.New(rand.NewSource(1))
+	for _, n := range []int{0, 1, 2, 3, 5} {
+		for i := 0; i < 1000; i++ {
+			idx := sel.Index(n, rng)
+			if n <= 1 && idx != 0 || n > 1 && (idx < 0 || idx >= n) {
+				t.Fatalf("Index(%d) = %d out of range", n, idx)
+			}
+		}
+	}
+	for _, theta := range []float64{-0.1, 1, 1.5} {
+		if _, err := Compile(Config{Kind: "latest", LatestTheta: theta}); err == nil {
+			t.Fatalf("latest_theta %g accepted", theta)
+		}
+	}
+}
+
+func TestLatestZetaApproximation(t *testing.T) {
+	l := newLatestSelector(0.99)
+	for _, n := range []int{1025, 5000, 200000} {
+		exact := 0.0
+		for i := 1; i <= n; i++ {
+			exact += math.Pow(float64(i), -0.99)
+		}
+		if got := l.zeta(n); math.Abs(got-exact) > 1e-9*exact {
+			t.Fatalf("zeta(%d) = %.12f, want %.12f", n, got, exact)
+		}
 	}
 }

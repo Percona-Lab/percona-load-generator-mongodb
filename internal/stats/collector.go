@@ -298,6 +298,7 @@ type Collector struct {
 	replay            *WorkloadReplayInfo
 	generatedTraffic  *GeneratedTrafficInfo
 	outcomeFile       *WorkloadOutcomeFileInfo
+	keyAges           keyAgeCounters
 	target            *WorkloadTargetInfo
 
 	acc accuracyCounters
@@ -984,6 +985,7 @@ func (c *Collector) PrintFinalSummary(duration time.Duration, silent ...bool) {
 	fmt.Println()
 
 	c.printAccuracySummary()
+	c.printKeyAgeSummary()
 }
 
 // printAccuracySummary reports how well the workload targeted existing records.

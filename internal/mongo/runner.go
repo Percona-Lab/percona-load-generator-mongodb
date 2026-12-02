@@ -353,7 +353,7 @@ func innerOperation(col config.CollectionDefinition, percentages map[string]int,
 // the fast path sends batches of insert_batch_size documents and sequence
 // numbers as keys.
 func fastPathAllowed(col config.CollectionDefinition) bool {
-	return col.OperationMix == nil
+	return col.OperationMix == nil && col.Sequence == nil
 }
 
 // pickCollection picks the collection of the next operation. Without
@@ -413,11 +413,16 @@ type fallbackUpdateFn func(col config.CollectionDefinition, cfg *config.AppConfi
 func generateFallbackQueryWith(opType string, col config.CollectionDefinition, rng *rand.Rand, filterField string, cfg *config.AppConfig, genUpdate fallbackUpdateFn) (config.QueryDefinition, bool) {
 	collectionName := col.Name
 	fieldType := "int"
-	if filterField == "_id" {
-		fieldType = "string"
-	}
-	if def, ok := col.Fields[filterField]; ok {
-		fieldType = def.Type
+	if col.Sequence != nil {
+		// The key reaches every document, by the access pattern.
+		filterField = col.Sequence.Field
+	} else {
+		if filterField == "_id" {
+			fieldType = "string"
+		}
+		if def, ok := col.Fields[filterField]; ok {
+			fieldType = def.Type
+		}
 	}
 	filter := map[string]interface{}{filterField: fmt.Sprintf("<%s>", fieldType)}
 	base := config.QueryDefinition{
@@ -435,7 +440,7 @@ func generateFallbackQueryWith(opType string, col config.CollectionDefinition, r
 		base.Update = updatePayload
 		return base, true
 	}
-	if opType == "deleteOne" || opType == "deleteMany" {
+	if opType == "deleteOne" || opType == "deleteMany" || opType == "find" && col.Sequence != nil {
 		base.Filter = filter
 		return base, true
 	}
@@ -600,9 +605,11 @@ func runTransaction(ctx context.Context, id int, wCfg workloadConfig, rng *rand.
 			switch innerOp {
 			case "insert":
 				q = generateInsertQuery(currentCol, rng, wCfg.appConfig)
+				wCfg.recordPool.stampSequence(collectionNamespace(wCfg.database, currentCol), q.Filter)
 				run = true
 			case "insertMany":
 				insertManyDocs = generateInsertManyQuery(currentCol, rng, wCfg.appConfig)
+				wCfg.recordPool.stampSequence(collectionNamespace(wCfg.database, currentCol), insertManyDocs...)
 				run = true
 			default:
 				q, run = selectRandomQueryByType(sessCtx, wCfg.database, innerOp, wCfg.queryMap, currentCol, wCfg.debug, rng, wCfg.primaryFilterField, wCfg.appConfig)
@@ -814,9 +821,11 @@ func independentWorker(ctx context.Context, id int, wg *sync.WaitGroup, wCfg wor
 		switch opType {
 		case "insert":
 			q = generateInsertQuery(currentCol, rng, wCfg.appConfig)
+			wCfg.recordPool.stampSequence(collectionNamespace(wCfg.database, currentCol), q.Filter)
 			run = true
 		case "insertMany":
 			insertManyDocs = generateInsertManyQuery(currentCol, rng, wCfg.appConfig)
+			wCfg.recordPool.stampSequence(collectionNamespace(wCfg.database, currentCol), insertManyDocs...)
 			run = true
 		case "find", "updateOne", "updateMany", "deleteOne", "deleteMany", "aggregate":
 			q, run = selectRandomQueryByType(dbOpCtx, wCfg.database, opType, wCfg.queryMap, currentCol, wCfg.debug, rng, wCfg.primaryFilterField, wCfg.appConfig)
@@ -1336,6 +1345,13 @@ func RunWorkload(ctx context.Context, db *mongo.Database, collections []config.C
 	if err := config.ValidateCollectionDefinitions(collections); err != nil {
 		return err
 	}
+	if cfg.WorkloadDeterministic {
+		for _, col := range collections {
+			if col.Sequence != nil {
+				return fmt.Errorf("collection %s.%s has a sequence, which deterministic traffic does not support: its keys come from the database and the insert order", col.DatabaseName, col.Name)
+			}
+		}
+	}
 	if err := config.NormalizeAndValidateQueries(queries); err != nil {
 		return err
 	}
@@ -1507,6 +1523,13 @@ func runContinuousWorkload(ctx context.Context, wCfg workloadConfig) error {
 		}
 	}
 	if wCfg.det == nil {
+		var onAge func(time.Duration)
+		if wCfg.collector != nil {
+			onAge = wCfg.collector.RecordKeyAge
+		}
+		if err := initKeySequences(ctx, wCfg.database, wCfg.collections, wCfg.recordPool, onAge); err != nil {
+			return err
+		}
 		bootstrapRecordPool(ctx, wCfg.database, wCfg.collections, wCfg.recordPool, wCfg.appConfig.RecordPoolBootstrapSample, wCfg.appConfig.RandomSeed != 0)
 	}
 	if wCfg.debug && wCfg.det == nil {

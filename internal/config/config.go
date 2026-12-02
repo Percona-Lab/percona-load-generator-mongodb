@@ -740,6 +740,11 @@ func applyEnvOverrides(cfg *AppConfig) map[string]bool {
 			cfg.AccessPattern.ZipfianExponent = f
 		}
 	}
+	if v := os.Getenv("PLGM_ACCESS_PATTERN_LATEST_THETA"); v != "" {
+		if f, err := strconv.ParseFloat(v, 64); err == nil {
+			cfg.AccessPattern.LatestTheta = f
+		}
+	}
 	if v := os.Getenv("PLGM_ACCESS_PATTERN_HOTSPOT_PERCENT"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
 			cfg.AccessPattern.HotspotPercent = n
