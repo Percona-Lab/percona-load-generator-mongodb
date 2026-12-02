@@ -29,7 +29,7 @@ You need two runs: one to record, one to replay on every server.
 
 ### 1. Record
 
-1. Choose **Record a workload** and set **MongoDB URI** to the server you run today.
+1. Choose **Record workload** and set **MongoDB URI** to the server you run today.
 2. Pick the workload under **Workload to record**: the built-in one, or **Custom definitions** with your own collections and queries.
 3. In **Data & Query Definitions**, check **Seed documents** and turn **Drop Collections First** on (Advanced).
 4. Turn on **Advanced**. In **Seed & Deterministic**, set **Random Seed** to any number other than 0, for example `42`. The same seed gives every server the same starting documents.
@@ -44,7 +44,7 @@ The file is written on the PLGM server, in the folder PLGM runs from unless you 
 
 ### 2. Replay on every server
 
-1. Choose **Replay a recorded workload**.
+1. Choose **Replay recorded workload**.
 2. Keep the same **Data & Query Definitions** and seed settings as the recording. If they don't match, PLGM refuses to replay and tells you what differs.
 3. Check **Recording to Replay**. The newest recording on the PLGM server is already selected. The list shows them all, newest first, with size and time (and operation count for uncompressed files). Pick another one if you need to, or click **Refresh** if you just made one. To use a file somewhere else, open **Enter a server path or upload a file**.
 
@@ -112,7 +112,7 @@ Skip the targets list and set **MongoDB URI** to the server instead. Run the rep
 
 ## Replay real application traffic
 
-Choose **Replay a recorded workload**, turn on **Advanced**, and open **Outcomes & import > Import Captured Traffic**. Pick your mongod JSON logs or `system.profile` export, click **Convert**, then **Use for replay**. Continue from step 2 above. See [Import Captured Traffic](#import-captured-traffic).
+Choose **Replay recorded workload**, turn on **Advanced**, and open **Outcomes & import > Import Captured Traffic**. Pick your mongod JSON logs or `system.profile` export, click **Convert**, then **Use for replay**. Continue from step 2 above. See [Import Captured Traffic](#import-captured-traffic).
 
 ---
 
@@ -481,7 +481,7 @@ and [Compare Replays](#compare-replays).
 
 **In the Web UI:**
 
-1. Choose **Replay a recorded workload**, turn on **Advanced**, and open **Outcomes & import > Import Captured Traffic**.
+1. Choose **Replay recorded workload**, turn on **Advanced**, and open **Outcomes & import > Import Captured Traffic**.
 2. Choose one or more files in **Captured Traffic Files**.
 3. Optional: set **Import Workers** (maps connections onto N workers), **Default Database**, **Imported Recording Compression**, and **Skip server-generated values**.
 4. Click **Convert**. The import report lists what was converted, skipped, and flagged.

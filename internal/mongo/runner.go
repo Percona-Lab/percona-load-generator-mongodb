@@ -111,7 +111,14 @@ func applyPacing(ctx context.Context, rng *rand.Rand, thinkTime, jitter time.Dur
 	}
 }
 
-var InsertDocumentCache chan map[string]interface{}
+// InsertDocumentCaches holds pre-generated insert documents, one cache per
+// collection (insertCacheKey), so an insert always gets a document of its own
+// collection's definition.
+var InsertDocumentCaches map[string]chan map[string]interface{}
+
+func insertCacheKey(col config.CollectionDefinition) string {
+	return col.DatabaseName + "." + col.Name
+}
 
 var operationTypes = []string{"find", "update", "delete", "insert", "insertMany", "aggregate", "transaction"}
 
@@ -270,23 +277,111 @@ func selectOperation(percentages map[string]int, rng *rand.Rand) string {
 	for _, op := range operationTypes {
 		cum += percentages[op]
 		if r < cum {
-			switch op {
-			case "update":
-				if rng.Intn(100) < 90 {
-					return "updateOne"
-				}
-				return "updateMany"
-			case "delete":
-				if rng.Intn(100) < 90 {
-					return "deleteOne"
-				}
-				return "deleteMany"
-			default:
-				return op
-			}
+			return expandOperation(op, rng)
 		}
 	}
 	return "find"
+}
+
+// expandOperation turns update and delete into their one-document (90%) or
+// many-document (10%) form.
+func expandOperation(op string, rng *rand.Rand) string {
+	switch op {
+	case "update":
+		if rng.Intn(100) < 90 {
+			return "updateOne"
+		}
+		return "updateMany"
+	case "delete":
+		if rng.Intn(100) < 90 {
+			return "deleteOne"
+		}
+		return "deleteMany"
+	default:
+		return op
+	}
+}
+
+// selectMixOperation draws an operation type from a collection's own mix;
+// it never yields a transaction.
+func selectMixOperation(m *config.OperationMix, rng *rand.Rand) string {
+	r := rng.Intn(100)
+	cum := 0
+	for _, e := range [...]struct {
+		op  string
+		pct int
+	}{{"find", m.Find}, {"update", m.Update}, {"delete", m.Delete}, {"insert", m.Insert}, {"aggregate", m.Aggregate}} {
+		cum += e.pct
+		if r < cum {
+			return expandOperation(e.op, rng)
+		}
+	}
+	return "find"
+}
+
+// nextOperation is the operation type of a top-level operation on col: the
+// run's mix decides whether it is a transaction; otherwise a collection with
+// its own mix draws the type from it.
+func nextOperation(col config.CollectionDefinition, percentages map[string]int, rng *rand.Rand) string {
+	op := selectOperation(percentages, rng)
+	if op != "transaction" && col.OperationMix != nil {
+		return selectMixOperation(col.OperationMix, rng)
+	}
+	return op
+}
+
+// innerOperation is the operation type of an operation inside a
+// transaction: from col's own mix when it has one, otherwise the run's mix
+// with aggregates and nested transactions sent as finds.
+func innerOperation(col config.CollectionDefinition, percentages map[string]int, rng *rand.Rand) string {
+	if col.OperationMix != nil {
+		if op := selectMixOperation(col.OperationMix, rng); op != "aggregate" {
+			return op
+		}
+		return "find"
+	}
+	op := selectOperation(percentages, rng)
+	if op == "aggregate" || op == "transaction" {
+		return "find"
+	}
+	return op
+}
+
+// fastPathAllowed reports whether a collection may use the optimized insert
+// batches and $in finds. A collection with its own operation mix describes
+// real traffic operation by operation (an oplog workload), so it does not:
+// the fast path sends batches of insert_batch_size documents and sequence
+// numbers as keys.
+func fastPathAllowed(col config.CollectionDefinition) bool {
+	return col.OperationMix == nil
+}
+
+// pickCollection picks the collection of the next operation. Without
+// weights every collection is equally likely (one rng.Intn draw, as before
+// weights existed); with any weight set, a missing weight counts as 1.
+func pickCollection(cols []config.CollectionDefinition, rng *rand.Rand) config.CollectionDefinition {
+	total := 0
+	weighted := false
+	for _, c := range cols {
+		if c.Weight > 0 {
+			weighted = true
+			total += c.Weight
+		} else {
+			total++
+		}
+	}
+	if !weighted {
+		return cols[rng.Intn(len(cols))]
+	}
+	r := rng.Intn(total)
+	for _, c := range cols {
+		w := max(c.Weight, 1)
+		if r < w {
+			return c
+		}
+		r -= w
+	}
+	return cols[len(cols)-1]
 }
 
 func getPrimaryFilterField(ctx context.Context, db *mongo.Database, col config.CollectionDefinition) string {
@@ -372,7 +467,38 @@ func selectQueryByTypeWith(opType string, queryMap map[string][]config.QueryDefi
 		}
 		return config.QueryDefinition{}, false
 	}
-	return matched[rng.Intn(len(matched))], true
+	return pickWeighted(matched, rng), true
+}
+
+// pickWeighted picks one of qs. Without weights every query is equally likely
+// (one rng.Intn draw, as before weights existed); with any weight set, a
+// missing weight counts as 1.
+func pickWeighted(qs []config.QueryDefinition, rng *rand.Rand) config.QueryDefinition {
+	total := 0
+	weighted := false
+	for _, q := range qs {
+		if q.Weight > 0 {
+			weighted = true
+			total += q.Weight
+		} else {
+			total++
+		}
+	}
+	if !weighted {
+		return qs[rng.Intn(len(qs))]
+	}
+	r := rng.Intn(total)
+	for _, q := range qs {
+		w := q.Weight
+		if w <= 0 {
+			w = 1
+		}
+		if r < w {
+			return q
+		}
+		r -= w
+	}
+	return qs[len(qs)-1]
 }
 
 func queryMatchesCollection(q config.QueryDefinition, col config.CollectionDefinition) bool {
@@ -388,7 +514,7 @@ func queryMatchesCollection(q config.QueryDefinition, col config.CollectionDefin
 func generateInsertQuery(col config.CollectionDefinition, rng *rand.Rand, cfg *config.AppConfig) config.QueryDefinition {
 	var doc map[string]interface{}
 	select {
-	case doc = <-InsertDocumentCache:
+	case doc = <-InsertDocumentCaches[insertCacheKey(col)]:
 	default:
 		doc = workloads.GenerateDocument(col, cfg)
 	}
@@ -407,9 +533,10 @@ func generateInsertQuery(col config.CollectionDefinition, rng *rand.Rand, cfg *c
 func generateInsertManyQuery(col config.CollectionDefinition, rng *rand.Rand, cfg *config.AppConfig) []interface{} {
 	count := cfg.InsertBatchSize
 	docs := make([]interface{}, count)
+	cache := InsertDocumentCaches[insertCacheKey(col)]
 	for i := 0; i < count; i++ {
 		select {
-		case docs[i] = <-InsertDocumentCache:
+		case docs[i] = <-cache:
 		default:
 			docs[i] = workloads.GenerateDocument(col, cfg)
 		}
@@ -417,7 +544,7 @@ func generateInsertManyQuery(col config.CollectionDefinition, rng *rand.Rand, cf
 	return docs
 }
 
-func insertDocumentProducer(ctx context.Context, col config.CollectionDefinition, cacheSize int, cfg *config.AppConfig) {
+func insertDocumentProducer(ctx context.Context, col config.CollectionDefinition, cache chan map[string]interface{}, cfg *config.AppConfig) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -425,7 +552,7 @@ func insertDocumentProducer(ctx context.Context, col config.CollectionDefinition
 		default:
 			doc := workloads.GenerateDocument(col, cfg)
 			select {
-			case InsertDocumentCache <- doc:
+			case cache <- doc:
 			case <-ctx.Done():
 				return
 			}
@@ -465,11 +592,8 @@ func runTransaction(ctx context.Context, id int, wCfg workloadConfig, rng *rand.
 		recorded = recorded[:0]
 		numOps := rng.Intn(wCfg.appConfig.MaxTransactionOps) + 1
 		for i := 0; i < numOps; i++ {
-			currentCol := wCfg.collections[rng.Intn(len(wCfg.collections))]
-			innerOp := selectOperation(wCfg.percentages, rng)
-			if innerOp == "aggregate" || innerOp == "transaction" {
-				innerOp = "find"
-			}
+			currentCol := pickCollection(wCfg.collections, rng)
+			innerOp := innerOperation(currentCol, wCfg.percentages, rng)
 			var q config.QueryDefinition
 			var insertManyDocs []interface{}
 			var run bool
@@ -488,8 +612,8 @@ func runTransaction(ctx context.Context, id int, wCfg workloadConfig, rng *rand.
 			}
 			filter := cloneMap(q.Filter)
 			ns := collectionNamespace(wCfg.database, currentCol)
-			processRecursiveWithPool(filter, rng, wCfg.recordPool, ns, wCfg.appConfig.ExistingRecordHitRate)
-			op := txInnerOp{opType: innerOp, col: currentCol, filter: filter, update: q.Update, upsert: q.Upsert, filterMap: filter}
+			processRecursiveForCollection(filter, rng, wCfg.recordPool, currentCol, ns, wCfg.appConfig.ExistingRecordHitRate)
+			op := txInnerOp{opType: innerOp, col: currentCol, filter: filter, update: resolveGeneratedValues(q.Update, currentCol, rng), upsert: q.Upsert, filterMap: filter}
 			switch innerOp {
 			case "insert":
 				op.doc, op.poolDoc = q.Filter, q.Filter
@@ -553,7 +677,7 @@ func independentWorker(ctx context.Context, id int, wg *sync.WaitGroup, wCfg wor
 	var patchKey string
 	isOptimized := false
 
-	if len(wCfg.collections) > 0 {
+	if len(wCfg.collections) > 0 && fastPathAllowed(wCfg.collections[0]) {
 		col := wCfg.collections[0]
 		batches, key, err := prepareGenericBatchPool(col, wCfg.appConfig, wCfg.appConfig.InsertBatchSize, 20)
 		if err != nil {
@@ -613,8 +737,8 @@ func independentWorker(ctx context.Context, id int, wg *sync.WaitGroup, wCfg wor
 		// Optional client pacing between operations (excluded from latency).
 		applyPacing(ctx, rng, wCfg.thinkTime, wCfg.thinkJitter)
 
-		currentCol := wCfg.collections[rng.Intn(len(wCfg.collections))]
-		opType := selectOperation(wCfg.percentages, rng)
+		currentCol := pickCollection(wCfg.collections, rng)
+		opType := nextOperation(currentCol, wCfg.percentages, rng)
 
 		if opType == "transaction" {
 			if wCfg.appConfig.UseTransactions {
@@ -715,11 +839,11 @@ func independentWorker(ctx context.Context, id int, wg *sync.WaitGroup, wCfg wor
 		if opType == "aggregate" {
 			if cloned, ok := deepClone(q.Pipeline).([]interface{}); ok {
 				pipeline = cloned
-				usedExisting = processRecursiveWithPool(pipeline, rng, wCfg.recordPool, ns, hitRate)
+				usedExisting = processRecursiveForCollection(pipeline, rng, wCfg.recordPool, currentCol, ns, hitRate)
 			}
 		} else if opType != "insertMany" {
 			filter = cloneMap(q.Filter)
-			usedExisting = processRecursiveWithPool(filter, rng, wCfg.recordPool, ns, hitRate)
+			usedExisting = processRecursiveForCollection(filter, rng, wCfg.recordPool, currentCol, ns, hitRate)
 		}
 
 		findLimit := q.Limit
@@ -731,7 +855,7 @@ func independentWorker(ctx context.Context, id int, wg *sync.WaitGroup, wCfg wor
 			batch = 10
 		}
 		req := opRequest{
-			opType: opType, col: currentCol, filter: filter, pipeline: pipeline, update: q.Update, projection: q.Projection,
+			opType: opType, col: currentCol, filter: filter, pipeline: pipeline, update: resolveGeneratedValues(q.Update, currentCol, rng), projection: q.Projection,
 			upsert: q.Upsert, findLimit: findLimit, findBatch: batch, usedExisting: usedExisting,
 			q: q, filterMap: filter, pipelineIn: pipeline,
 		}
@@ -1397,7 +1521,10 @@ func runContinuousWorkload(ctx context.Context, wCfg workloadConfig) error {
 	// Deterministic runs never read the insert cache; leaving the global
 	// alone lets the targets of a concurrent multi-target run start together.
 	if wCfg.det == nil {
-		InsertDocumentCache = make(chan map[string]interface{}, wCfg.maxInsertCache)
+		InsertDocumentCaches = make(map[string]chan map[string]interface{}, len(wCfg.collections))
+		for _, col := range wCfg.collections {
+			InsertDocumentCaches[insertCacheKey(col)] = make(chan map[string]interface{}, wCfg.maxInsertCache)
+		}
 	}
 
 	// Mark the precise start of the measured workload window. This is done after
@@ -1436,7 +1563,7 @@ func runContinuousWorkload(ctx context.Context, wCfg workloadConfig) error {
 					reportPanic(fmt.Sprintf("insert producer for %s.%s", seedCol.DatabaseName, seedCol.Name), r)
 				}
 			}()
-			insertDocumentProducer(workloadCtx, seedCol, wCfg.maxInsertCache, wCfg.appConfig)
+			insertDocumentProducer(workloadCtx, seedCol, InsertDocumentCaches[insertCacheKey(seedCol)], wCfg.appConfig)
 		}()
 	}
 

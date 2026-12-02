@@ -170,6 +170,9 @@ func RandomValueWithFaker(def config.CollectionField, faker *gofakeit.Faker) int
 
 	// --- Dates & Times ---
 	case "date", "datetime":
+		if def.MaxAgeSeconds > 0 {
+			return referenceNow().Add(-time.Duration(rng.Int63n(int64(def.MaxAgeSeconds)+1)) * time.Second)
+		}
 		return referenceNow().Add(-time.Duration(rng.Intn(365*24)) * time.Hour)
 	case "timestamp":
 		return bson.Timestamp{T: uint32(referenceNow().Unix()), I: uint32(rng.Intn(100))}

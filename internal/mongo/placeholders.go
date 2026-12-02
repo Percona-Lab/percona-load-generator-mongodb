@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/config"
+	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/datagen"
+	"github.com/brianvoe/gofakeit/v6"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
@@ -21,6 +23,9 @@ type placeholderOptions struct {
 	// sortedKeys visits object keys in sorted order, so the random values
 	// are drawn in the same order every time (deterministic runs).
 	sortedKeys bool
+	// col generates config.GeneratedValue placeholders that no existing
+	// record fills; nil generates a random string.
+	col *config.CollectionDefinition
 }
 
 func newPlaceholderOptions(rng *rand.Rand, pool *RecordPool, namespace string, hitRate int) *placeholderOptions {
@@ -122,6 +127,9 @@ func lookupField(record map[string]interface{}, fieldPath string) (interface{}, 
 }
 
 func (po *placeholderOptions) replacePlaceholder(fieldPath, placeholder string) interface{} {
+	if placeholder == config.GeneratedValue {
+		return po.generatedValue(fieldPath)
+	}
 	if po.useExisting && po.existingRecord != nil {
 		if val, ok := lookupField(po.existingRecord, fieldPath); ok && placeholderCompatible(placeholder, val) {
 			return val
@@ -131,6 +139,24 @@ func (po *placeholderOptions) replacePlaceholder(fieldPath, placeholder string) 
 		}
 	}
 	return randomPlaceholder(placeholder, po.rng)
+}
+
+// generatedValue fills config.GeneratedValue: the existing record's value at
+// the path (any type), otherwise a value generated from the collection
+// definition, so the filter has the same type as the seeded documents.
+func (po *placeholderOptions) generatedValue(fieldPath string) interface{} {
+	if po.useExisting && po.existingRecord != nil {
+		if val, ok := lookupField(po.existingRecord, fieldPath); ok {
+			return val
+		}
+		if val, ok := po.existingRecord[fieldPath]; ok {
+			return val
+		}
+	}
+	if po.col == nil {
+		return randomPlaceholder("<string>", po.rng)
+	}
+	return datagen.RandomValueWithFaker(fieldAtPath(*po.col, fieldPath), &gofakeit.Faker{Rand: po.rng})
 }
 
 func processFilterPlaceholders(v interface{}, po *placeholderOptions, fieldPath string) {
@@ -181,6 +207,15 @@ func processFilterPlaceholder(t map[string]interface{}, k string, po *placeholde
 // whether an existing sampled record was used to fill them (targeting quality).
 func processRecursiveWithPool(v interface{}, rng *rand.Rand, pool *RecordPool, namespace string, hitRate int) bool {
 	po := newPlaceholderOptions(rng, pool, namespace, hitRate)
+	processFilterPlaceholders(v, po, "")
+	return po.useExisting
+}
+
+// processRecursiveForCollection is processRecursiveWithPool that also
+// generates config.GeneratedValue placeholders from col.
+func processRecursiveForCollection(v interface{}, rng *rand.Rand, pool *RecordPool, col config.CollectionDefinition, namespace string, hitRate int) bool {
+	po := newPlaceholderOptions(rng, pool, namespace, hitRate)
+	po.col = &col
 	processFilterPlaceholders(v, po, "")
 	return po.useExisting
 }

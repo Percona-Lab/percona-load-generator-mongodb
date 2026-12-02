@@ -2067,6 +2067,33 @@
         .recording-picker { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
         .recording-picker select { flex: 1 1 18rem; min-width: 0; max-width: 100%; }
         .recording-status[data-state="error"] { color: var(--danger); }
+
+        /* Oplog workload task: source picker, namespace table, summary. */
+        .oplog-switch { margin: 0 0 var(--space-3); }
+        .oplog-panel { display: grid; gap: var(--space-3); }
+        .oplog-panel[hidden] { display: none; }
+        .oplog-panel > *, .oplog-summary > * { min-width: 0; }
+        .oplog-panel .settings-note, .oplog-summary .settings-note { margin: 0; }
+        .oplog-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+        .oplog-table-wrap { max-width: 100%; max-height: 22rem; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-md); }
+        .oplog-table-wrap .run-history-table th, .oplog-table-wrap .run-history-table td { padding: 8px 12px; }
+        .oplog-table-wrap .run-history-table thead th { position: sticky; top: 0; z-index: 1; }
+        .oplog-table-wrap .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .oplog-table-wrap .ns { font-family: var(--font-mono); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+        .oplog-table-wrap input[type="checkbox"] { margin: 0; }
+        .oplog-summary { display: grid; gap: var(--space-4); }
+        .oplog-summary h5 { margin: 0 0 var(--space-2); font-size: var(--fs-base); font-weight: 600; color: var(--text-strong); }
+        .oplog-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+        /* On narrow screens these stay tables and scroll inside their frame
+           (the run-history tables stack into labelled rows instead). */
+        @media (max-width: 700px) {
+            .oplog-table-wrap .run-history-table { display: table; min-width: 34rem; }
+            .oplog-table-wrap .run-history-table thead { display: table-header-group; }
+            .oplog-table-wrap .run-history-table tbody { display: table-row-group; }
+            .oplog-table-wrap .run-history-table tr { display: table-row; }
+            .oplog-table-wrap .run-history-table td, .oplog-table-wrap .run-history-table th { display: table-cell; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+            .oplog-table-wrap .ns { white-space: nowrap; overflow-wrap: normal; }
+        }
         .recording-manual { margin-top: 8px; }
         .recording-manual summary { cursor: pointer; color: var(--accent); }
         .replay-target-row input:disabled, .replay-target-row button:disabled { opacity: .6; }
@@ -2228,14 +2255,14 @@
         .mode-lead { margin: 0; color: var(--text-secondary); font-size: var(--fs-md); line-height: 1.55; max-width: 76ch; }
         .mode-lock { margin: 0 0 var(--space-3); padding: 8px 12px; border-radius: var(--radius-md); background: var(--warn-soft); border: 1px solid var(--warn-border); color: var(--warn); font-size: var(--fs-base); }
 
-        /* Six equal cells: five task cards and the completed-runs route. The
-           layout is 3x2, 2x3, or 1x6, so no row is left half empty. */
+        /* Six task cards in equal cells (3x2, 2x3, or 1x6, so no row is left
+           half empty) and the completed-runs route as a full-width row under them. */
         .start-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); }
         .mode-grid { grid-column: 1 / -1; grid-row: 1 / span 2; display: grid; grid-template-columns: inherit; grid-auto-rows: 1fr; gap: var(--space-4); }
         @supports (grid-template-columns: subgrid) {
             .mode-grid { grid-template-columns: subgrid; grid-template-rows: subgrid; grid-auto-rows: auto; }
         }
-        .start-history { grid-column: 3; grid-row: 2; }
+        .start-history { grid-column: 1 / -1; grid-row: 3; }
         /* Each task card has a small "Use defaults" action in its corner. */
         .mode-card-wrap { position: relative; display: grid; min-width: 0; }
         .mode-card-wrap > .mode-card { height: 100%; padding-bottom: 40px; }
@@ -2279,7 +2306,7 @@
         .mode-card.selected::after { content: ""; position: absolute; top: 14px; right: 14px; width: 18px; height: 18px; border-radius: 50%; background: var(--accent) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M3.5 8.2 6.5 11.2 12.5 4.8'/></svg>") center / 14px no-repeat; }
         .mode-card:disabled { cursor: not-allowed; opacity: 0.55; box-shadow: none; }
 
-        .start-history { background: transparent; border-style: dashed; border-color: var(--border-strong); box-shadow: none; }
+        .start-history { background: transparent; border-style: dashed; border-color: var(--border-strong); box-shadow: none; min-height: 0; padding-top: 14px; padding-bottom: 14px; align-items: center; }
         .start-history .mode-card-icon { background: var(--surface-sunken); color: var(--text-secondary); }
         .start-history-arrow { flex: none; align-self: center; margin-left: auto; color: var(--text-muted); transition: transform 0.15s, color 0.15s; }
         .start-history:hover { background: var(--surface); border-color: var(--accent-border); }
@@ -2289,12 +2316,12 @@
         @media (max-width: 1080px) {
             .start-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
             .mode-grid { grid-row: 1 / span 3; }
-            .start-history { grid-column: 2; grid-row: 3; }
+            .start-history { grid-column: 1 / -1; grid-row: 4; }
         }
         @media (max-width: 640px) {
             .start-grid { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
-            .mode-grid { grid-row: 1 / span 5; gap: var(--space-3); }
-            .start-history { grid-column: 1; grid-row: 6; }
+            .mode-grid { grid-row: 1 / span 6; gap: var(--space-3); }
+            .start-history { grid-column: 1; grid-row: 7; }
             .mode-picker h2 { font-size: var(--fs-xl); }
             .mode-card, .start-history { min-height: 0; padding: 14px 16px; }
         }
@@ -2309,7 +2336,7 @@
         body.mode-active .mode-card.selected::after { display: none; }
         body.mode-active .mode-picker h2 { font-size: var(--fs-sm); font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-secondary); margin: 0; }
         body.mode-active .start-grid { display: block; }
-        body.mode-active .mode-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); grid-template-rows: none; grid-auto-rows: auto; gap: var(--space-2); }
+        body.mode-active .mode-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); grid-template-rows: none; grid-auto-rows: auto; gap: var(--space-2); }
         body.mode-active .mode-card { min-height: 0; padding: 9px 12px; gap: 10px; align-items: center; border-radius: var(--radius-md); }
         body.mode-active .mode-card-icon { width: 28px; height: 28px; border-radius: 7px; }
         body.mode-active .mode-card-icon svg { width: 17px; height: 17px; }
@@ -3020,16 +3047,16 @@
                         <div class="mode-card-wrap">
                         <button type="button" class="mode-card" role="radio" aria-checked="false" tabindex="0" data-mode="generic" onclick="selectMode('generic')">
                             <span class="mode-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v13c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-13"/><path d="M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8"/></svg></span>
-                            <span class="mode-card-text"><strong class="mode-card-title">Run a generic workload</strong><span class="mode-card-desc">Exercise MongoDB with built-in collections, queries, and a ready operation mix.</span></span>
+                            <span class="mode-card-text"><strong class="mode-card-title">Run generic workload</strong><span class="mode-card-desc">Exercise MongoDB with built-in collections, queries, and a ready operation mix.</span></span>
                         </button>
-                            <button type="button" class="mode-card-defaults" onclick="startFromDefaults('generic')" aria-label="Run a generic workload, use defaults" title="Settings PLGM started with (config.yaml). Your connection is kept.">Use defaults</button>
+                            <button type="button" class="mode-card-defaults" onclick="startFromDefaults('generic')" aria-label="Run generic workload, use defaults" title="Settings PLGM started with (config.yaml). Your connection is kept.">Use defaults</button>
                         </div>
                         <div class="mode-card-wrap">
                         <button type="button" class="mode-card" role="radio" aria-checked="false" tabindex="-1" data-mode="custom" onclick="selectMode('custom')">
                             <span class="mode-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg></span>
-                            <span class="mode-card-text"><strong class="mode-card-title">Run a custom workload</strong><span class="mode-card-desc">Drive your own collection and query definitions with an operation mix you set.</span></span>
+                            <span class="mode-card-text"><strong class="mode-card-title">Run custom workload</strong><span class="mode-card-desc">Drive your own collection and query definitions with an operation mix you set.</span></span>
                         </button>
-                            <button type="button" class="mode-card-defaults" onclick="startFromDefaults('custom')" aria-label="Run a custom workload, use defaults" title="Settings PLGM started with (config.yaml). Your connection is kept.">Use defaults</button>
+                            <button type="button" class="mode-card-defaults" onclick="startFromDefaults('custom')" aria-label="Run custom workload, use defaults" title="Settings PLGM started with (config.yaml). Your connection is kept.">Use defaults</button>
                         </div>
                         <div class="mode-card-wrap">
                         <button type="button" class="mode-card" role="radio" aria-checked="false" tabindex="-1" data-mode="raw" onclick="selectMode('raw')">
@@ -3041,16 +3068,23 @@
                         <div class="mode-card-wrap">
                         <button type="button" class="mode-card" role="radio" aria-checked="false" tabindex="-1" data-mode="record" onclick="selectMode('record')">
                             <span class="mode-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.6" fill="currentColor" stroke="none"/></svg></span>
-                            <span class="mode-card-text"><strong class="mode-card-title">Record a workload</strong><span class="mode-card-desc">Capture every operation of a run to a file that can be replayed later.</span></span>
+                            <span class="mode-card-text"><strong class="mode-card-title">Record workload</strong><span class="mode-card-desc">Capture every operation of a run to a file that can be replayed later.</span></span>
                         </button>
-                            <button type="button" class="mode-card-defaults" onclick="startFromDefaults('record')" aria-label="Record a workload, use defaults" title="Settings PLGM started with (config.yaml). Your connection is kept.">Use defaults</button>
+                            <button type="button" class="mode-card-defaults" onclick="startFromDefaults('record')" aria-label="Record workload, use defaults" title="Settings PLGM started with (config.yaml). Your connection is kept.">Use defaults</button>
                         </div>
                         <div class="mode-card-wrap">
                         <button type="button" class="mode-card" role="radio" aria-checked="false" tabindex="-1" data-mode="replay" onclick="selectMode('replay')">
                             <span class="mode-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3.5 4v4.5H8"/><path d="M10.5 9.2v5.6l4.6-2.8z" fill="currentColor"/></svg></span>
-                            <span class="mode-card-text"><strong class="mode-card-title">Replay a recorded workload</strong><span class="mode-card-desc">Send a saved recording to another instance and compare how it behaves.</span></span>
+                            <span class="mode-card-text"><strong class="mode-card-title">Replay recorded workload</strong><span class="mode-card-desc">Send a saved recording to another instance and compare how it behaves.</span></span>
                         </button>
-                            <button type="button" class="mode-card-defaults" onclick="startFromDefaults('replay')" aria-label="Replay a recorded workload, use defaults" title="Settings PLGM started with (config.yaml). Your connection is kept.">Use defaults</button>
+                            <button type="button" class="mode-card-defaults" onclick="startFromDefaults('replay')" aria-label="Replay recorded workload, use defaults" title="Settings PLGM started with (config.yaml). Your connection is kept.">Use defaults</button>
+                        </div>
+                        <div class="mode-card-wrap">
+                        <button type="button" class="mode-card" role="radio" aria-checked="false" tabindex="-1" data-mode="oplog" onclick="selectMode('oplog')">
+                            <span class="mode-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5h16M4 10h11M4 14.5h7"/><path d="M14 18.5h6M17 15.5l3 3-3 3"/></svg></span>
+                            <span class="mode-card-text"><strong class="mode-card-title">Run oplog workload</strong><span class="mode-card-desc">Build a workload from the writes in an oplog and run it against your server.</span></span>
+                        </button>
+                            <button type="button" class="mode-card-defaults" onclick="startFromDefaults('oplog')" aria-label="Run oplog workload, use defaults" title="Settings PLGM started with (config.yaml). Your connection is kept.">Use defaults</button>
                         </div>
                     </div>
                     <button type="button" class="start-history" id="openCompletedRuns" onclick="showRunHistory()" aria-controls="runHistoryPanel">
@@ -3150,7 +3184,7 @@
                                     <input type="hidden" name="workload_replay_targets" id="workloadReplayTargets" value="">
                                     <p id="replayTargetsStatus" class="settings-note" role="status" hidden></p>
                                 </div>
-                                <div class="settings-note" id="workloadReplayTargetsNote"><strong>Listed (2&ndash;8 targets):</strong> with <strong>Run on: Several servers</strong>, the replay (or deterministic run) runs once on every listed target, and only on those, each with the URI entered for it; the single MongoDB URI field is hidden and ignored. Each target gets its own client, workers, stats, outcome file (the label goes before the extension, for example <code>outcomes.m8.ndjson</code>), insights, and trend run, and is compared with the first target. Needs a traffic source, Replay a recording or Deterministic traffic, and Record Outcomes, which is turned on while targets are listed; a blank outcome file gets a new generated name per run. Shown for replays, and for generic or custom runs with Deterministic traffic on (Advanced). Not available while recording: record on one instance, then replay the recording on the targets. Put each target's credentials in its URI (<code>mongodb://user:password@host:27017/</code>) when targets use different users; the Username and Password fields apply only to targets whose URI has none. TLS settings apply to every target; put other per-target options in its URI. <strong>Empty (default):</strong> a single run on the server in the MongoDB URI field. <span class="setting-keys"><code>workload_replay_targets</code> / <code>PLGM_WORKLOAD_REPLAY_TARGETS</code> (<code>label=uri;label=uri</code>)</span></div>
+                                <div class="settings-note" id="workloadReplayTargetsNote"><strong>Listed (2&ndash;8 targets):</strong> with <strong>Run on: Several servers</strong>, the replay (or deterministic run) runs once on every listed target, and only on those, each with the URI entered for it; the single MongoDB URI field is hidden and ignored. Each target gets its own client, workers, stats, outcome file (the label goes before the extension, for example <code>outcomes.m8.ndjson</code>), insights, and trend run, and is compared with the first target. Needs a traffic source, Replay recording or Deterministic traffic, and Record Outcomes, which is turned on while targets are listed; a blank outcome file gets a new generated name per run. Shown for replays, and for generic or custom runs with Deterministic traffic on (Advanced). Not available while recording: record on one instance, then replay the recording on the targets. Put each target's credentials in its URI (<code>mongodb://user:password@host:27017/</code>) when targets use different users; the Username and Password fields apply only to targets whose URI has none. TLS settings apply to every target; put other per-target options in its URI. <strong>Empty (default):</strong> a single run on the server in the MongoDB URI field. <span class="setting-keys"><code>workload_replay_targets</code> / <code>PLGM_WORKLOAD_REPLAY_TARGETS</code> (<code>label=uri;label=uri</code>)</span></div>
                             </div>
                             <div class="setting-row">
                                 <div class="setting-control">
@@ -3238,6 +3272,75 @@
             </div>
 
             <div id="tab-workload" class="tab-content">
+                <section class="settings-card" id="oplogSourceCard">
+                    <h4>Oplog Source</h4>
+                    <div class="settings-help" id="oplogSourceIntro">Builds a workload from the writes in an oplog: upload an export, choose the namespaces, and create the workload. PLGM keeps database, collection, and field names, field types, and how often each insert, update, and delete ran; no value from the oplog is stored, and every value is generated when the workload runs. Schema changes (DDL) are not run; indexes the oplog creates are created with the collections. Every run drops, re-creates, and seeds the selected collections. The same works from the command line: <code>plgm oplog scan</code> and <code>plgm oplog import</code>.</div>
+                    <div class="ms-segmented oplog-switch" role="radiogroup" aria-label="Oplog source">
+                        <button type="button" role="radio" id="oplogSourceImport" aria-checked="false" onclick="setOplogSource('import')">Import an oplog</button>
+                        <button type="button" role="radio" id="oplogSourceSaved" aria-checked="true" onclick="setOplogSource('saved')">Use a saved workload</button>
+                    </div>
+                    <div class="oplog-panel" id="oplogSavedPanel">
+                        <div class="form-group">
+                            <label for="oplogWorkloadSelect">Oplog workload</label>
+                            <div class="recording-picker">
+                                <select class="f-lg" id="oplogWorkloadSelect" name="oplog_workload_id" onchange="onOplogWorkloadPicked()" aria-describedby="oplogWorkloadStatus">
+                                    <option value="">Choose an oplog workload</option>
+                                </select>
+                                <button type="button" class="btn btn-secondary btn-small" id="oplogWorkloadRefresh" onclick="loadOplogWorkloads()">Refresh</button>
+                                <button type="button" class="btn btn-danger btn-small" id="oplogWorkloadDelete" onclick="deleteOplogWorkload()" disabled>Delete</button>
+                            </div>
+                        </div>
+                        <p id="oplogWorkloadStatus" class="settings-note recording-status" role="status" aria-live="polite"></p>
+                    </div>
+                    <div class="oplog-panel" id="oplogImportPanel" hidden>
+                        <div class="form-group">
+                            <label for="oplogFiles">Oplog files</label>
+                            <input type="file" id="oplogFiles" multiple accept=".bson,.json,.ndjson,.gz,.zst">
+                            <div class="settings-note" id="oplogFilesNote">A mongodump of <code>local.oplog.rs</code> (BSON), or an Extended JSON export (bsondump, mongoexport); plain, gzip, or zstd. For a sharded cluster, add every shard's oplog.</div>
+                        </div>
+                        <div class="oplog-toolbar">
+                            <button type="button" class="btn btn-secondary btn-small" id="oplogScanBtn" onclick="scanOplog()">Scan</button>
+                        </div>
+                        <p id="oplogScanStatus" class="settings-note recording-status" role="status" aria-live="polite"></p>
+                        <div id="oplogNamespaces" class="oplog-panel" hidden>
+                            <div class="oplog-toolbar">
+                                <input type="search" class="f-md" id="oplogNsFilter" placeholder="Filter namespaces" aria-label="Filter namespaces" oninput="filterOplogNamespaces()">
+                                <button type="button" class="btn btn-flat btn-small" onclick="selectOplogNamespaces(true)">Select all</button>
+                                <button type="button" class="btn btn-flat btn-small" onclick="selectOplogNamespaces(false)">Select none</button>
+                            </div>
+                            <div class="oplog-table-wrap">
+                                <table class="run-history-table" id="oplogNsTable">
+                                    <thead><tr><th scope="col"><span class="sr-only">Include</span></th><th scope="col">Namespace</th><th scope="col" class="num">Inserts</th><th scope="col" class="num">Updates</th><th scope="col" class="num">Deletes</th><th scope="col" class="num">Transactions</th><th scope="col">DDL not used</th></tr></thead>
+                                    <tbody></tbody>
+                                </table>
+                            </div>
+                            <p id="oplogNsSummary" class="settings-note" aria-live="polite"></p>
+                            <div class="field-row">
+                                <div class="form-group">
+                                    <label for="oplogWorkloadName">Workload name</label>
+                                    <input class="f-md" type="text" id="oplogWorkloadName" placeholder="Named after the file">
+                                </div>
+                                <div class="form-group" data-tier="advanced">
+                                    <label for="oplogIndexFile">Index definitions (optional)</label>
+                                    <input type="file" id="oplogIndexFile" accept=".json">
+                                    <div class="settings-note" id="oplogIndexFileNote">For indexes created before the oplog starts: a JSON object of namespace to <code>getIndexes()</code> output, for example from <code>mongosh --quiet --eval 'const o={}; db.getCollectionNames().forEach(c => o[db.getName()+"."+c] = db.getCollection(c).getIndexes()); print(EJSON.stringify(o))'</code>. Partial filters keep no values.</div>
+                                </div>
+                            </div>
+                            <div class="oplog-toolbar">
+                                <button type="button" class="btn btn-primary btn-small" id="oplogCreateBtn" onclick="createOplogWorkload()">Create workload</button>
+                            </div>
+                        </div>
+                        <p id="oplogCreateStatus" class="settings-note recording-status" role="status" aria-live="polite"></p>
+                    </div>
+                </section>
+
+                <section class="settings-card" id="oplogSummaryCard">
+                    <h4>Oplog Workload Summary</h4>
+                    <div class="settings-help">What the selected oplog workload runs: its collections, their share of the operations and seeded documents, the update and delete shapes, the operation mix, and what was not taken from the oplog. The mix and seeding settings below are filled in from it and can be changed.</div>
+                    <p class="settings-note" id="oplogSummaryEmpty">Choose or create an oplog workload to see what it runs.</p>
+                    <div class="oplog-summary" id="oplogSummaryBody" hidden></div>
+                </section>
+
                 <section class="settings-card">
                     <h4>Workload Control</h4>
                     <div class="settings-help">Defines the worker count, how that count is shaped over time, and how long the run lasts. The load profile is the single source of truth for concurrency.</div>
@@ -3811,6 +3914,7 @@
                         </div>
                         <div class="settings-note" id="seedDataNote"><strong>On:</strong> before the run starts, PLGM inserts Seed Document Count documents into each collection. <strong>Off (default):</strong> no documents are inserted before the run. Inserts in the workload still run either way. Deterministic traffic needs it on. <span class="setting-keys"><code>skip_seed</code> (inverted) / <code>PLGM_SKIP_SEED</code></span></div>
                         <input type="checkbox" id="skipSeed" name="skip_seed" value="true" checked hidden tabindex="-1" aria-hidden="true">
+                        <div class="settings-note" id="oplogSeedNote" hidden>For an oplog workload, each collection is seeded with the documents its oplog updated or deleted; the counts are in the Oplog Workload Summary.</div>
                     </div>
                     <div class="grid-3">
                         <div class="form-group"><label for="seedDocumentCount">Seed Document Count</label><input class="f-sm" type="number"
@@ -5078,11 +5182,11 @@
             const kept = `The ${n} listed target${n === 1 ? ' is' : 's are'} kept.`;
             let html = '';
             if (n && blocked === 'record') {
-                html = `Replay Targets are not used while recording: a recording is written from one instance. Record here first, then choose <a href="#" class="goto-link" onclick="selectMode('replay'); return false;">Replay a recording</a> to run that file on the targets. ${kept}`;
+                html = `Replay Targets are not used while recording: a recording is written from one instance. Record here first, then choose <a href="#" class="goto-link" onclick="selectMode('replay'); return false;">Replay recorded workload</a> to run that file on the targets. ${kept}`;
             } else if (n && blocked === 'raw') {
                 html = `Replay Targets are not used by the raw injector. ${kept}`;
             } else if (n && !active) {
-                html = `This run connects only to the server in the MongoDB URI field: the servers listed here need a traffic source. To run on the targets, <a href="#" class="goto-link" onclick="revealSetting('workloadDeterministic'); return false;">turn on Deterministic traffic</a> (the same generated operations on every target) or choose <a href="#" class="goto-link" onclick="selectMode('replay'); return false;">Replay a recording</a>. ${kept}`;
+                html = `This run connects only to the server in the MongoDB URI field: the servers listed here need a traffic source. To run on the targets, <a href="#" class="goto-link" onclick="revealSetting('workloadDeterministic'); return false;">turn on Deterministic traffic</a> (the same generated operations on every target) or choose <a href="#" class="goto-link" onclick="selectMode('replay'); return false;">Replay recorded workload</a>. ${kept}`;
             } else if (active) {
                 const first = escHtml(listed[0].label || 'the first target');
                 const out = eff.replayOn ? 'workloadReplayOutcomesPath' : 'workloadDeterministicOutcomesPath';
@@ -5197,7 +5301,7 @@
             }
             const count = list.length
                 ? `${list.length}${data.truncated ? ' (newest)' : ''} recording${list.length === 1 ? '' : 's'} on the PLGM server in ${where}.`
-                : `No recordings found on the PLGM server in ${where}. Record a workload first (Record a workload task), convert captured traffic (Import Traffic), or enter a server path or upload a file.`;
+                : `No recordings found on the PLGM server in ${where}. Record a workload first (Record workload task), convert captured traffic (Import Traffic), or enter a server path or upload a file.`;
             setRecordingStatus(count + extra, extra.includes('no longer') ? 'error' : (list.length ? '' : 'empty'));
         }
         function onReplayRecordingPicked() {
@@ -5621,6 +5725,9 @@
             }
             const uri = (q('uri')?.value || '').trim();
             if (!uri && !serversReplaceUri()) add('MongoDB URI is required.', q('uri'));
+            if ((document.getElementById('operationMode')?.value || '').trim() === 'oplog' && !document.getElementById('oplogWorkloadSelect')?.value) {
+                add('Choose an oplog workload, or import an oplog to create one.', document.getElementById('oplogWorkloadSelect'));
+            }
             const maxPool = num('max_pool_size');
             const minPool = num('min_pool_size');
             if (maxPool > 0 && minPool > 0 && maxPool < minPool) {
@@ -5941,6 +6048,9 @@
                 return;
             }
             if (!confirmMultiTargetWrites()) {
+                return;
+            }
+            if (!confirmOplogRun()) {
                 return;
             }
             const username = document.querySelector('[name="username"]').value.trim();
@@ -10149,6 +10259,7 @@
                                 insights: finalInsightsData,
                                 configuration: lastFormData ? Object.fromEntries(lastFormData.entries()) : {}
                             };
+                            if (stats.oplogWorkload) finalReportData.oplog_workload = stats.oplogWorkload;
                             if (finalReportData.configuration.password) {
                                 finalReportData.configuration.password = "********";
                             }
@@ -10509,6 +10620,12 @@
             } else {
                 setBool('default_workload', false);
             }
+            if (mode === 'oplog') {
+                // The server takes the definitions from the oplog workload.
+                ['collection_definition_id', 'query_definition_id', 'collections_file', 'queries_file'].forEach(n => fd.delete(n));
+            } else {
+                fd.delete('oplog_workload_id');
+            }
             if (mode !== 'replay') fd.set('workload_replay_ops', 'all');
             if (mode !== 'record' && mode !== 'replay') fd.set('workload_data_fingerprint', 'off');
             const det = fd.get('workload_deterministic') === 'true' || fd.get('workload_deterministic') === 'on';
@@ -10764,6 +10881,269 @@
             }
         }
 
+        const runModeNames = { generic: 'Generic workload', custom: 'Custom workload', record: 'Record', replay: 'Replay', raw: 'Stress test', oplog: 'Oplog workload' };
+
+        // ---- Oplog workload task ------------------------------------------
+        // The import panel's controls have no name: they are never run settings.
+        // Only the workload selector (oplog_workload_id) is sent with a run.
+        let oplogWorkloads = [];
+        let oplogScan = null;
+        let oplogWorkloadsRequest = 0;
+        const fmtCount = n => Number(n || 0).toLocaleString('en-US');
+        function setOplogStatus(id, text, state) {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.textContent = text || '';
+            el.dataset.state = state || '';
+        }
+        function setOplogSource(which) {
+            const importing = which === 'import';
+            const imp = document.getElementById('oplogSourceImport');
+            const saved = document.getElementById('oplogSourceSaved');
+            if (imp) imp.setAttribute('aria-checked', importing ? 'true' : 'false');
+            if (saved) saved.setAttribute('aria-checked', importing ? 'false' : 'true');
+            const ip = document.getElementById('oplogImportPanel');
+            const sp = document.getElementById('oplogSavedPanel');
+            if (ip) ip.hidden = !importing;
+            if (sp) sp.hidden = importing;
+        }
+        function selectedOplogWorkload() {
+            const id = document.getElementById('oplogWorkloadSelect')?.value || '';
+            return oplogWorkloads.find(w => w.id === id) || null;
+        }
+        async function loadOplogWorkloads(selectId) {
+            const sel = document.getElementById('oplogWorkloadSelect');
+            if (!sel) return;
+            const req = ++oplogWorkloadsRequest;
+            const keep = selectId || sel.value;
+            setOplogStatus('oplogWorkloadStatus', 'Loading the saved oplog workloads...', 'loading');
+            try {
+                const res = await fetch('/api/oplog/workloads');
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+                if (req !== oplogWorkloadsRequest) return;
+                oplogWorkloads = Array.isArray(data.workloads) ? data.workloads : [];
+            } catch (err) {
+                if (req !== oplogWorkloadsRequest) return;
+                setOplogStatus('oplogWorkloadStatus', `Could not list the saved oplog workloads (${err && err.message ? err.message : err}). Try Refresh.`, 'error');
+                return;
+            }
+            sel.innerHTML = '<option value="">Choose an oplog workload</option>' + oplogWorkloads.map(w =>
+                `<option value="${escHtml(w.id)}">${escHtml(w.name)} · ${escHtml((w.namespaces || []).join(', '))}</option>`).join('');
+            // Keep the choice; otherwise the newest workload (listed first).
+            if (keep && oplogWorkloads.some(w => w.id === keep)) sel.value = keep;
+            else if (oplogWorkloads.length) sel.value = oplogWorkloads[0].id;
+            if (oplogWorkloads.length === 0) {
+                setOplogStatus('oplogWorkloadStatus', 'No saved oplog workloads yet. Import an oplog to create one.', '');
+                setOplogSource('import');
+            } else {
+                setOplogStatus('oplogWorkloadStatus', `${oplogWorkloads.length} saved oplog workload${oplogWorkloads.length === 1 ? '' : 's'}.`, '');
+            }
+            onOplogWorkloadPicked();
+        }
+        function onOplogWorkloadPicked() {
+            const wl = selectedOplogWorkload();
+            const del = document.getElementById('oplogWorkloadDelete');
+            if (del) del.disabled = !wl;
+            renderOplogSummary(wl);
+            if (wl) applyOplogSettings(wl.settings || {});
+            const sel = document.getElementById('oplogWorkloadSelect');
+            if (sel && wl && sel.dataset.errorFor) onFieldEdited({ target: sel });
+            updateEffectiveSummary();
+        }
+        // Fills the mix and seeding settings from the workload; they stay editable.
+        function applyOplogSettings(st) {
+            const set = (name, v) => { const el = document.querySelector(`[name="${name}"]`); if (el) el.value = v; };
+            set('find_percent', st.find_percent || 0);
+            set('update_percent', st.update_percent || 0);
+            set('delete_percent', st.delete_percent || 0);
+            set('insert_percent', st.insert_percent || 0);
+            set('bulk_insert_percent', 0);
+            set('aggregate_percent', st.aggregate_percent || 0);
+            set('transaction_percent', st.use_transactions ? (st.transaction_percent || 0) : 0);
+            if (st.max_transaction_ops) set('max_transaction_ops', st.max_transaction_ops);
+            const tx = document.getElementById('useTx');
+            if (tx) tx.checked = !!st.use_transactions;
+            const drop = document.getElementById('dropColl');
+            if (drop) drop.checked = true;
+            const skip = document.getElementById('skipSeed');
+            if (skip) skip.checked = false;
+            syncSeedToggle();
+            if (typeof updateMixTotal === 'function') updateMixTotal();
+        }
+        function oplogLaunchParts(wl) {
+            const st = wl.settings || {};
+            const rep = wl.report || {};
+            const mix = [`inserts ${st.insert_percent || 0}%`, `updates ${st.update_percent || 0}%`, `deletes ${st.delete_percent || 0}%`];
+            if (st.use_transactions) mix.push(`transactions ${st.transaction_percent || 0}%`);
+            return [`${(rep.namespaces || []).length} collection${(rep.namespaces || []).length === 1 ? '' : 's'}`, `${(wl.queries || []).length} queries`, ...mix];
+        }
+        function renderOplogSummary(wl) {
+            const body = document.getElementById('oplogSummaryBody');
+            const empty = document.getElementById('oplogSummaryEmpty');
+            if (!body || !empty) return;
+            body.hidden = !wl;
+            empty.hidden = !!wl;
+            if (!wl) { body.innerHTML = ''; return; }
+            const rep = wl.report || {};
+            const st = wl.settings || {};
+            const nss = rep.namespaces || [];
+            const total = nss.reduce((a, n) => a + n.inserts + n.updates + n.deletes, 0) || 1;
+            const pct = n => `${Math.round(100 * n / total)}%`;
+            const colRows = nss.map(n => `<tr><td class="ns">${escHtml(n.namespace)}</td><td class="num">${pct(n.inserts + n.updates + n.deletes)}</td><td class="num">${fmtCount(n.inserts)}</td><td class="num">${fmtCount(n.updates)}</td><td class="num">${fmtCount(n.deletes)}</td><td class="num">${fmtCount(n.documents_to_seed)}</td><td class="num">${(n.indexes || []).length}</td></tr>`).join('');
+            const byType = {};
+            (wl.queries || []).forEach(q => { byType[q.collection + q.operation] = (byType[q.collection + q.operation] || 0) + q.weight; });
+            const queryRows = (wl.queries || []).map(q => `<tr><td>${escHtml(q.label)}</td><td class="ns">${escHtml(q.collection)}</td><td>${escHtml(q.operation)}</td><td class="num">${Math.round(100 * q.weight / (byType[q.collection + q.operation] || 1))}%</td></tr>`).join('');
+            const mix = [`Insert ${st.insert_percent || 0}%`, `Update ${st.update_percent || 0}%`, `Delete ${st.delete_percent || 0}%`];
+            if (st.use_transactions) mix.push(`Transactions ${st.transaction_percent || 0}% (1 to ${st.max_transaction_ops} operations each)`);
+            const ddl = Object.entries(rep.ddl_not_used || {}).sort(([a], [b]) => a.localeCompare(b));
+            const indexes = nss.reduce((a, n) => a + (n.indexes || []).length, 0);
+            const skipped = Object.entries(rep.skipped_by_reason || {}).sort(([a], [b]) => a.localeCompare(b));
+            body.innerHTML = `
+                <dl class="rr-facts">
+                    <dt>Source</dt><dd>${escHtml((wl.files || []).join(', '))} · ${fmtCount(rep.entries)} entries, ${fmtCount(rep.operations)} operations</dd>
+                    <dt>Mix</dt><dd>${escHtml(mix.join(' · '))}. No reads: an oplog holds writes only.</dd>
+                    <dt>Applied during setup</dt><dd>${indexes} index${indexes === 1 ? '' : 'es'}, created with the collections before the timed run.</dd>
+                    <dt>Not used from the oplog</dt><dd><div class="oplog-chips"><span class="status-chip">DDL not used</span>${ddl.length ? escHtml(ddl.map(([k, v]) => `${k} ${fmtCount(v)}`).join(' · ')) : 'none in these namespaces'}</div><div class="history-sub">Schema changes in the oplog are not run. Indexes from the oplog are created with the collections.</div></dd>
+                    <dt>Data handling</dt><dd>No customer values are stored. Field names, types, and query shapes come from the oplog; values are generated.</dd>
+                </dl>
+                <div><h5>Collections</h5><div class="oplog-table-wrap"><table class="run-history-table"><thead><tr><th scope="col">Collection</th><th scope="col" class="num">Share</th><th scope="col" class="num">Inserts</th><th scope="col" class="num">Updates</th><th scope="col" class="num">Deletes</th><th scope="col" class="num">Seeded</th><th scope="col" class="num">Indexes</th></tr></thead><tbody>${colRows}</tbody></table></div></div>
+                <div><h5>Update and delete shapes</h5>${queryRows ? `<div class="oplog-table-wrap"><table class="run-history-table"><thead><tr><th scope="col">Query</th><th scope="col">Collection</th><th scope="col">Operation</th><th scope="col" class="num">Share of its type</th></tr></thead><tbody>${queryRows}</tbody></table></div>` : '<p class="settings-note">Inserts only.</p>'}</div>
+                ${skipped.length ? `<p class="settings-note">Skipped oplog entries: ${escHtml(skipped.map(([k, v]) => `${k.replace(/_/g, ' ')} ${fmtCount(v)}`).join(' · '))}.</p>` : ''}
+                ${(rep.warnings || []).map(w => `<p class="settings-note">${escHtml(w)}</p>`).join('')}`;
+        }
+        async function scanOplog() {
+            const input = document.getElementById('oplogFiles');
+            const files = input && input.files ? [...input.files] : [];
+            if (files.length === 0) { setOplogStatus('oplogScanStatus', 'Choose one or more oplog files first.', 'error'); return; }
+            const btn = document.getElementById('oplogScanBtn');
+            const fd = new FormData();
+            files.forEach(f => fd.append('oplog_file', f, f.name));
+            if (btn) btn.setAttribute('aria-busy', 'true');
+            setOplogStatus('oplogScanStatus', `Scanning ${files.length} file${files.length === 1 ? '' : 's'}...`, 'loading');
+            setOplogStatus('oplogCreateStatus', '', '');
+            try {
+                const res = await fetch('/api/oplog/scan', { method: 'POST', body: fd });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+                oplogScan = { token: data.token, report: data.scan || {} };
+            } catch (err) {
+                oplogScan = null;
+                document.getElementById('oplogNamespaces').hidden = true;
+                setOplogStatus('oplogScanStatus', `Scan failed: ${err && err.message ? err.message : err}`, 'error');
+                return;
+            } finally {
+                if (btn) btn.removeAttribute('aria-busy');
+            }
+            const rep = oplogScan.report;
+            const nss = rep.namespaces || [];
+            setOplogStatus('oplogScanStatus', nss.length
+                ? `${fmtCount(rep.entries)} entries in ${(rep.files || []).length} file${(rep.files || []).length === 1 ? '' : 's'}; ${nss.length} namespace${nss.length === 1 ? '' : 's'} with writes. Choose the ones to include.`
+                : `${fmtCount(rep.entries)} entries, but no application namespace has inserts, updates, or deletes.`, nss.length ? '' : 'error');
+            renderOplogNamespaces();
+        }
+        function renderOplogNamespaces() {
+            const wrap = document.getElementById('oplogNamespaces');
+            const tbody = document.querySelector('#oplogNsTable tbody');
+            if (!wrap || !tbody) return;
+            const nss = (oplogScan && oplogScan.report.namespaces) || [];
+            wrap.hidden = nss.length === 0;
+            tbody.innerHTML = nss.map((n, i) => {
+                const ddl = Object.entries(n.ddl || {}).map(([k, v]) => `${k} ${fmtCount(v)}`).join(', ') || '—';
+                return `<tr data-ns="${escHtml(n.namespace)}"><td><input type="checkbox" id="oplogNs${i}" data-ns="${escHtml(n.namespace)}" onchange="updateOplogNsSummary()"></td><td class="ns"><label for="oplogNs${i}">${escHtml(n.namespace)}</label></td><td class="num">${fmtCount(n.inserts)}</td><td class="num">${fmtCount(n.updates)}</td><td class="num">${fmtCount(n.deletes)}</td><td class="num">${fmtCount(n.transactions)}</td><td>${escHtml(ddl)}</td></tr>`;
+            }).join('');
+            const filter = document.getElementById('oplogNsFilter');
+            if (filter) filter.value = '';
+            updateOplogNsSummary();
+        }
+        function filterOplogNamespaces() {
+            const term = (document.getElementById('oplogNsFilter')?.value || '').trim().toLowerCase();
+            document.querySelectorAll('#oplogNsTable tbody tr').forEach(tr => { tr.hidden = !!term && !tr.dataset.ns.toLowerCase().includes(term); });
+        }
+        function selectOplogNamespaces(on) {
+            document.querySelectorAll('#oplogNsTable tbody tr').forEach(tr => {
+                if (tr.hidden) return;
+                const cb = tr.querySelector('input[type="checkbox"]');
+                if (cb) cb.checked = on;
+            });
+            updateOplogNsSummary();
+        }
+        function selectedOplogNamespaces() {
+            return [...document.querySelectorAll('#oplogNsTable tbody input[type="checkbox"]:checked')].map(cb => cb.dataset.ns);
+        }
+        function updateOplogNsSummary() {
+            const el = document.getElementById('oplogNsSummary');
+            if (!el) return;
+            const nss = (oplogScan && oplogScan.report.namespaces) || [];
+            const picked = new Set(selectedOplogNamespaces());
+            const ops = nss.filter(n => picked.has(n.namespace)).reduce((a, n) => a + n.inserts + n.updates + n.deletes, 0);
+            el.textContent = `${picked.size} of ${nss.length} namespaces · ${fmtCount(ops)} operations`;
+        }
+        async function createOplogWorkload() {
+            const picked = selectedOplogNamespaces();
+            if (!oplogScan || !oplogScan.token) { setOplogStatus('oplogCreateStatus', 'Scan an oplog first.', 'error'); return; }
+            if (picked.length === 0) { setOplogStatus('oplogCreateStatus', 'Choose at least one namespace.', 'error'); return; }
+            const fd = new FormData();
+            fd.append('token', oplogScan.token);
+            picked.forEach(ns => fd.append('namespace', ns));
+            fd.append('name', (document.getElementById('oplogWorkloadName')?.value || '').trim());
+            const idx = document.getElementById('oplogIndexFile')?.files?.[0];
+            if (idx) fd.append('index_file', idx, idx.name);
+            const btn = document.getElementById('oplogCreateBtn');
+            if (btn) btn.setAttribute('aria-busy', 'true');
+            setOplogStatus('oplogCreateStatus', 'Creating the workload...', 'loading');
+            let wl;
+            try {
+                const res = await fetch('/api/oplog/workloads', { method: 'POST', body: fd });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+                wl = data.workload;
+            } catch (err) {
+                setOplogStatus('oplogCreateStatus', `Could not create the workload: ${err && err.message ? err.message : err}`, 'error');
+                return;
+            } finally {
+                if (btn) btn.removeAttribute('aria-busy');
+            }
+            // The server deleted the upload: start the next import from scratch.
+            oplogScan = null;
+            document.getElementById('oplogNamespaces').hidden = true;
+            ['oplogFiles', 'oplogIndexFile', 'oplogWorkloadName'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+            setOplogStatus('oplogScanStatus', '', '');
+            setOplogStatus('oplogCreateStatus', `Created "${wl.name}" and selected it for this run.`, '');
+            setOplogSource('saved');
+            await loadOplogWorkloads(wl.id);
+        }
+        // Deletes the saved workload and the definitions it created (unless
+        // another saved workload uses them). Stored runs keep their results.
+        async function deleteOplogWorkload() {
+            const wl = selectedOplogWorkload();
+            if (!wl) return;
+            if (!confirm(`Delete the oplog workload "${wl.name}" and the collection and query definitions it created? Completed runs keep their results.`)) return;
+            try {
+                const res = await fetch(`/api/oplog/workloads?id=${encodeURIComponent(wl.id)}`, { method: 'DELETE' });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+            } catch (err) {
+                setOplogStatus('oplogWorkloadStatus', `Could not delete "${wl.name}": ${err && err.message ? err.message : err}`, 'error');
+                return;
+            }
+            document.getElementById('oplogWorkloadSelect').value = '';
+            await loadOplogWorkloads();
+            if (typeof loadDefinitionLibrary === 'function') loadDefinitionLibrary();
+            setOplogStatus('oplogWorkloadStatus', `Deleted "${wl.name}".`, '');
+        }
+        // An oplog run drops and re-creates its collections: ask first.
+        function confirmOplogRun() {
+            if ((document.getElementById('operationMode')?.value || '').trim() !== 'oplog') return true;
+            const wl = selectedOplogWorkload();
+            if (!wl) return true;
+            const drop = !!document.getElementById('dropColl')?.checked;
+            const seed = !document.getElementById('skipSeed')?.checked;
+            const what = [drop ? 'drop and re-create' : '', seed ? 'seed' : ''].filter(Boolean).join(' and ');
+            if (!what) return true;
+            return confirm(`This run will ${what} ${(wl.namespaces || []).join(', ')} on the target server. Continue?`);
+        }
+
         function selectMode(mode) {
             mode = mode || '';
             const prev = (document.getElementById('operationMode')?.value || '').trim();
@@ -10803,6 +11183,7 @@
             const defaultsStatus = document.getElementById('defaultsStatus');
             if (defaultsStatus && mode !== prev) defaultsStatus.hidden = true;
             if (mode === 'replay' && prev !== 'replay') loadServerRecordings();
+            if (mode === 'oplog' && prev !== 'oplog') loadOplogWorkloads();
         }
 
         function toggleTier(name) {
@@ -10872,26 +11253,28 @@
                 ['Target Connection', '*', 'basic', 'connection'],
                 ['TLS Client Settings', '*', 'expert', 'connection'],
                 ['Runtime Transport & Pooling', '*', 'expert', 'connection'],
-                ['Execution / Runtime Tuning', 'generic,custom,record', 'expert', 'execution'],
-                ['Workload Control', 'generic,custom,record,raw', 'basic', 'execution'],
-                ['Client Pacing & Access Pattern', 'generic,custom,record', 'advanced', 'execution'],
-                ['Sharding Strategy', 'generic,custom,record,replay', 'expert', 'execution'],
+                ['Execution / Runtime Tuning', 'generic,custom,record,oplog', 'expert', 'execution'],
+                ['Workload Control', 'generic,custom,record,raw,oplog', 'basic', 'execution'],
+                ['Client Pacing & Access Pattern', 'generic,custom,record,oplog', 'advanced', 'execution'],
+                ['Sharding Strategy', 'generic,custom,record,replay,oplog', 'expert', 'execution'],
                 ['Reproducible Workload (Record & Replay)', 'record,replay', 'basic', 'reproducibility'],
-                ['Seed & Deterministic', 'generic,custom,record', 'advanced', 'reproducibility'],
+                ['Seed & Deterministic', 'generic,custom,record,oplog', 'advanced', 'reproducibility'],
                 ['Record', 'record', 'basic', 'reproducibility'],
                 ['Replay', 'replay', 'basic', 'reproducibility'],
-                ['Outcome Capture', 'generic,custom,record,replay', 'advanced', 'reproducibility'],
+                ['Outcome Capture', 'generic,custom,record,replay,oplog', 'advanced', 'reproducibility'],
                 ['Import Captured Traffic', 'replay', 'advanced', 'reproducibility'],
-                ['Data & Query Definitions', 'generic,custom,record,replay', 'basic', 'data'],
-                ['Operation Mix Allocation', 'generic,custom,record', 'basic', 'data'],
+                ['Oplog Source', 'oplog', 'basic', 'data'],
+                ['Oplog Workload Summary', 'oplog', 'basic', 'data'],
+                ['Data & Query Definitions', 'generic,custom,record,replay,oplog', 'basic', 'data'],
+                ['Operation Mix Allocation', 'generic,custom,record,oplog', 'basic', 'data'],
                 ['Schema Inference from Query Logs', 'custom,record', 'advanced', 'data'],
                 ['Export & Reporting', '*', 'basic', 'insights'],
-                ['Insights Capture (Sampling & Retention)', 'generic,custom,record,replay', 'basic', 'insights'],
-                ['Post-Run Explain', 'generic,custom,record,replay', 'basic', 'explain'],
-                ['Which Queries Are Explained', 'generic,custom,record,replay', 'expert', 'explain'],
-                ['Explain Execution Limits', 'generic,custom,record,replay', 'expert', 'explain'],
-                ['Query Latency Targets', 'generic,custom,record,replay', 'expert', 'explain'],
-                ['Trend History', 'generic,custom,record,replay', 'advanced', 'history'],
+                ['Insights Capture (Sampling & Retention)', 'generic,custom,record,replay,oplog', 'basic', 'insights'],
+                ['Post-Run Explain', 'generic,custom,record,replay,oplog', 'basic', 'explain'],
+                ['Which Queries Are Explained', 'generic,custom,record,replay,oplog', 'expert', 'explain'],
+                ['Explain Execution Limits', 'generic,custom,record,replay,oplog', 'expert', 'explain'],
+                ['Query Latency Targets', 'generic,custom,record,replay,oplog', 'expert', 'explain'],
+                ['Trend History', 'generic,custom,record,replay,oplog', 'advanced', 'history'],
                 ['Stored Runs', '*', 'advanced', 'history'],
                 ['Debug / Experimental', '*', 'expert', 'execution'],
                 ['Expert / Experimental Execution', 'raw', 'basic', 'execution']
@@ -10923,6 +11306,12 @@
             }
             const sourceRow = document.getElementById('recordSourceRow');
             if (sourceRow) sourceRow.hidden = mode !== 'record';
+            // An oplog workload seeds, per collection, the documents its oplog
+            // touched (documentsCount): the run-wide count does not apply.
+            const seedCount = document.getElementById('seedDocumentCount')?.closest('.form-group');
+            if (seedCount) seedCount.hidden = mode === 'oplog';
+            const oplogSeedNote = document.getElementById('oplogSeedNote');
+            if (oplogSeedNote) oplogSeedNote.hidden = mode !== 'oplog';
             const lead = document.getElementById('modeSettingsLead');
             const title = document.getElementById('modeSettingsTitle');
             if (mode) {
@@ -10931,14 +11320,16 @@
                     custom: 'Choose collection and query definitions. The operation mix has to add up.',
                     record: 'This run writes a recording. Pick the built-in workload or your own definitions.',
                     replay: 'Choose the recording to replay. Duration, mix, and think time from the file are used.',
-                    raw: 'Raw injector stress test. Query definitions are not used.'
+                    raw: 'Raw injector stress test. Query definitions are not used.',
+                    oplog: 'Import an oplog or pick a saved oplog workload. Every run re-creates and seeds its collections, then runs as fast as the server allows.'
                 };
                 const titles = {
                     generic: 'Generic workload',
                     custom: 'Custom workload',
-                    record: 'Record a workload',
-                    replay: 'Replay a recording',
-                    raw: 'Stress test'
+                    record: 'Record workload',
+                    replay: 'Replay recording',
+                    raw: 'Stress test',
+                    oplog: 'Oplog workload'
                 };
                 if (lead && text[mode]) lead.textContent = text[mode];
                 if (title && titles[mode]) title.textContent = titles[mode];
@@ -10957,13 +11348,18 @@
             const mode = (document.getElementById('operationMode')?.value || '').trim();
             if (!el) return;
             if (!mode) { el.textContent = ''; return; }
-            const names = { generic: 'Generic workload', custom: 'Custom workload', record: 'Record', replay: 'Replay', raw: 'Raw injector' };
+            const names = { generic: 'Generic workload', custom: 'Custom workload', record: 'Record', replay: 'Replay', raw: 'Raw injector', oplog: 'Oplog workload' };
             const uri = (document.querySelector('[name="uri"]')?.value || '').trim() || 'URI required';
             const parts = [names[mode] || mode];
             const targets = listedReplayTargets();
             const targetsSent = !!(document.getElementById('workloadReplayTargets')?.value);
             if (mode !== 'raw') parts.push(targetsSent ? `${targets.length} replay targets` : uri);
-            if (mode === 'generic' || mode === 'custom' || mode === 'record' || mode === 'raw') {
+            if (mode === 'oplog') {
+                const wl = selectedOplogWorkload();
+                if (!wl) parts.push('oplog workload required');
+                else parts.push(...oplogLaunchParts(wl));
+            }
+            if (mode === 'generic' || mode === 'custom' || mode === 'record' || mode === 'raw' || mode === 'oplog') {
                 parts.push((document.querySelector('[name="concurrency"]')?.value || '16') + ' workers');
                 parts.push(document.querySelector('[name="duration"]')?.value || '60s');
             }
@@ -11245,7 +11641,7 @@
                 + `<a class="btn btn-flat btn-small" href="${reportURL}?download=1" download="plgm-report-${escHtml(run.id)}.html">Download<span class="sr-only"> HTML report</span></a>`;
             const cmpBtn = broken ? '' : `<button type="button" class="btn btn-flat btn-small" onclick="compareFromHistory('${escHtml(run.id)}'${run.sweep ? `, '${escHtml(run.sweep.id)}'` : ''})" title="${run.sweep ? 'Open Compare Runs with every run of this sweep selected, and the sweep results table' : 'Open this run on the Compare Runs tab'}">${run.sweep ? 'Compare sweep' : 'Compare'}</button>`;
             const pin = broken ? '' : `<button type="button" class="btn btn-flat btn-small" onclick="pinHistoricalRun('${escHtml(run.id)}', ${run.pinned ? 'false' : 'true'})">${run.pinned ? 'Unpin' : 'Pin'}</button>`;
-            return `<tr><td data-label="Run"><strong>${escHtml(run.label || run.id)}</strong><div class="history-sub">${escHtml(run.id)}</div>${run.sweep ? `<div class="history-sub">Sweep run ${Number(run.sweep.level)} of ${Number(run.sweep.levels)} · ${Number(run.sweep.workers)} workers</div>` : ''}</td><td data-label="When">${escHtml(when)}<div class="history-sub">${escHtml(dur)}</div></td><td data-label="Mode">${escHtml(run.mode || '—')}</td><td data-label="Status"><span class="status-chip ${statusClass}">${escHtml(status)}</span>${run.error ? `<div class="history-sub">${escHtml(run.error)}</div>` : ''}</td><td data-label="Summary">${escHtml(ops)}<div class="history-sub">${escHtml(lat)}</div></td><td data-label="Actions"><div class="history-actions">${open}${cmpBtn}${report}${pin}</div></td></tr>`;
+            return `<tr><td data-label="Run"><strong>${escHtml(run.label || run.id)}</strong><div class="history-sub">${escHtml(run.id)}</div>${run.sweep ? `<div class="history-sub">Sweep run ${Number(run.sweep.level)} of ${Number(run.sweep.levels)} · ${Number(run.sweep.workers)} workers</div>` : ''}</td><td data-label="When">${escHtml(when)}<div class="history-sub">${escHtml(dur)}</div></td><td data-label="Mode">${escHtml(runModeNames[run.mode] || run.mode || '—')}</td><td data-label="Status"><span class="status-chip ${statusClass}">${escHtml(status)}</span>${run.error ? `<div class="history-sub">${escHtml(run.error)}</div>` : ''}</td><td data-label="Summary">${escHtml(ops)}<div class="history-sub">${escHtml(lat)}</div></td><td data-label="Actions"><div class="history-actions">${open}${cmpBtn}${report}${pin}</div></td></tr>`;
         }
 
         function pinHistoricalRun(id, pinned) {

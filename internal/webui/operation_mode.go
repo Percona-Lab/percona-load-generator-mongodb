@@ -15,6 +15,9 @@ const (
 	opModeRecord  = "record"
 	opModeReplay  = "replay"
 	opModeRaw     = "raw"
+	// opModeOplog is a custom workload whose definitions an oplog import
+	// created (oplog_workload_id).
+	opModeOplog = "oplog"
 )
 
 // applyOperationMode forces the flags that define a mode and clears settings
@@ -29,9 +32,9 @@ func applyOperationMode(cfg *config.AppConfig, mode string) error {
 		return nil
 	}
 	switch mode {
-	case opModeGeneric, opModeCustom, opModeRecord, opModeReplay, opModeRaw:
+	case opModeGeneric, opModeCustom, opModeRecord, opModeReplay, opModeRaw, opModeOplog:
 	default:
-		return fmt.Errorf("operation_mode must be generic, custom, record, replay, or raw")
+		return fmt.Errorf("operation_mode must be generic, custom, record, replay, raw, or oplog")
 	}
 
 	switch mode {
@@ -45,6 +48,13 @@ func applyOperationMode(cfg *config.AppConfig, mode string) error {
 		cfg.WorkloadRecordEnabled = false
 		cfg.WorkloadReplayEnabled = false
 		cfg.RawInjector.Enabled = false
+	case opModeOplog:
+		cfg.DefaultWorkload = false
+		cfg.WorkloadRecordEnabled = false
+		cfg.WorkloadReplayEnabled = false
+		cfg.RawInjector.Enabled = false
+		// Every update and delete in an oplog hit an existing document.
+		cfg.ExistingRecordHitRate = 100
 	case opModeRecord:
 		cfg.WorkloadRecordEnabled = true
 		cfg.WorkloadReplayEnabled = false

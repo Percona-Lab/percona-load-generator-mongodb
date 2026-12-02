@@ -27,6 +27,10 @@ type CollectionField struct {
 	Items     *CollectionField           `json:"items,omitempty"`
 	Fields    map[string]CollectionField `json:"fields,omitempty"`
 	ArraySize int                        `json:"arraySize,omitempty"`
+	// MaxAgeSeconds, for a date field, generates dates at most this many
+	// seconds before now (for example within a TTL index's lifetime) instead
+	// of within the last year.
+	MaxAgeSeconds int `json:"maxAgeSeconds,omitempty"`
 }
 
 type ShardConfig struct {
@@ -40,6 +44,57 @@ type CollectionDefinition struct {
 	Fields       map[string]CollectionField `json:"fields"`
 	Indexes      []IndexDefinition          `json:"indexes,omitempty"`
 	ShardConfig  *ShardConfig               `json:"shardConfig,omitempty"`
+	// DocumentsCount, when set, is how many documents seeding inserts into
+	// this collection instead of the run's documents_count (0 seeds none).
+	DocumentsCount *int `json:"documentsCount,omitempty"`
+	// Weight is how often the collection is picked for an operation relative
+	// to the others. When no collection sets it, every collection is equally
+	// likely; when some do, a missing weight counts as 1.
+	Weight int `json:"weight,omitempty"`
+	// OperationMix, when set, is the operation type mix of this collection,
+	// used instead of the run's mix for operations that are not transactions
+	// and for the operations inside a transaction. Such a collection sends
+	// every insert and find individually (no optimized batches).
+	OperationMix *OperationMix `json:"operationMix,omitempty"`
+}
+
+// OperationMix is an operation type mix in percent (summing to 100).
+type OperationMix struct {
+	Find      int `json:"find,omitempty"`
+	Update    int `json:"update,omitempty"`
+	Delete    int `json:"delete,omitempty"`
+	Insert    int `json:"insert,omitempty"`
+	Aggregate int `json:"aggregate,omitempty"`
+}
+
+func (m OperationMix) validate() error {
+	for _, v := range []int{m.Find, m.Update, m.Delete, m.Insert, m.Aggregate} {
+		if v < 0 {
+			return fmt.Errorf("operationMix percentages must not be negative")
+		}
+	}
+	if total := m.Find + m.Update + m.Delete + m.Insert + m.Aggregate; total != 100 {
+		return fmt.Errorf("operationMix percentages must sum to 100, got %d", total)
+	}
+	return nil
+}
+
+// SeedTotal is how many documents seeding inserts into cols in all.
+func SeedTotal(cols []CollectionDefinition, documentsCount int) int {
+	total := 0
+	for _, c := range cols {
+		total += c.SeedCount(documentsCount)
+	}
+	return total
+}
+
+// SeedCount is how many documents seeding inserts into the collection: its
+// own documentsCount when set, otherwise the run's documents_count.
+func (c CollectionDefinition) SeedCount(documentsCount int) int {
+	if c.DocumentsCount != nil {
+		return *c.DocumentsCount
+	}
+	return documentsCount
 }
 
 type CollectionsFile struct {
@@ -183,6 +238,17 @@ func ValidateCollectionDefinitions(cols []CollectionDefinition) error {
 				return fmt.Errorf("collection %q has invalid shardConfig: %w", col.DatabaseName+"."+col.Name, err)
 			}
 		}
+		if col.DocumentsCount != nil && *col.DocumentsCount < 0 {
+			return fmt.Errorf("collection %q has a negative documentsCount", col.DatabaseName+"."+col.Name)
+		}
+		if col.Weight < 0 {
+			return fmt.Errorf("collection %q has a negative weight", col.DatabaseName+"."+col.Name)
+		}
+		if col.OperationMix != nil {
+			if err := col.OperationMix.validate(); err != nil {
+				return fmt.Errorf("collection %q: %w", col.DatabaseName+"."+col.Name, err)
+			}
+		}
 		if err := validateFieldConstraints(col.Fields, ""); err != nil {
 			return fmt.Errorf("collection %q field validation failed: %w", col.DatabaseName+"."+col.Name, err)
 		}
@@ -199,6 +265,9 @@ func validateFieldConstraints(fields map[string]CollectionField, prefix string) 
 		}
 		if field.Min != nil && field.Max != nil && *field.Min > *field.Max {
 			return fmt.Errorf("field %q has invalid min/max: min (%d) is greater than max (%d)", path, *field.Min, *field.Max)
+		}
+		if field.MaxAgeSeconds < 0 {
+			return fmt.Errorf("field %q has a negative maxAgeSeconds", path)
 		}
 		if field.MinLength > 0 && field.MaxLength > 0 && field.MinLength > field.MaxLength {
 			return fmt.Errorf("field %q has invalid minLength/maxLength: minLength (%d) is greater than maxLength (%d)", path, field.MinLength, field.MaxLength)

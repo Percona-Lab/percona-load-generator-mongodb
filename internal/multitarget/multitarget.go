@@ -274,9 +274,9 @@ func DefaultPrepare(ctx context.Context, t *Target, database *mongodrv.Database)
 	if err := mongo.CreateIndexesFromConfig(ctx, database, file); err != nil {
 		return fmt.Errorf("create indexes: %w", err)
 	}
-	if !cfg.SkipSeed && cfg.DocumentsCount > 0 {
+	if !cfg.SkipSeed && config.SeedTotal(t.Collections, cfg.DocumentsCount) > 0 {
 		for _, col := range t.Collections {
-			if err := mongo.InsertRandomDocuments(ctx, database, col, cfg.DocumentsCount, cfg); err != nil {
+			if err := mongo.InsertRandomDocuments(ctx, database, col, col.SeedCount(cfg.DocumentsCount), cfg); err != nil {
 				return fmt.Errorf("seed %s: %w", col.Name, err)
 			}
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	_ "net/http/pprof"
@@ -33,6 +34,10 @@ func main() {
 		config.BuildVersion = version
 		os.Exit(runImportTraffic(os.Args[2:], os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "oplog" {
+		config.BuildVersion = version
+		os.Exit(runOplog(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	configFlag := flag.String("config", "config.yaml", "Path to the configuration file")
 	versionFlag := flag.Bool("version", false, "Print version information and exit")
 	webuiFlag := flag.Bool("webui", false, "Start the interactive Web UI")
@@ -59,7 +64,8 @@ func main() {
 		fmt.Fprintf(os.Stderr, "  %s my_test.yaml       # Run with specific config file\n", os.Args[0])
 		fmt.Fprintf(os.Stderr, "  %s --help             # Show this help message\n", os.Args[0])
 		fmt.Fprintf(os.Stderr, "  %s compare-replays A B # Compare two replay/deterministic outcome files (see compare-replays --help)\n", os.Args[0])
-		fmt.Fprintf(os.Stderr, "  %s import-traffic LOG  # Convert mongod logs / system.profile exports into a recording (see import-traffic --help)\n\n", os.Args[0])
+		fmt.Fprintf(os.Stderr, "  %s import-traffic LOG  # Convert mongod logs / system.profile exports into a recording (see import-traffic --help)\n", os.Args[0])
+		fmt.Fprintf(os.Stderr, "  %s oplog scan|import   # Build a workload from the writes in an oplog (see oplog --help)\n\n", os.Args[0])
 
 		fmt.Fprintf(os.Stderr, "Flags:\n")
 		flag.PrintDefaults()
@@ -249,21 +255,9 @@ func main() {
 	if names := config.CredentialsOverriddenByURI(appCfg); len(names) > 0 {
 		logger.Info("Credentials: the username and password in the URI of %s are used; the separate username and password are ignored there", strings.Join(names, ", "))
 	}
-	// Ask only for what a URI without credentials needs: a URI with a
-	// username and password needs neither prompt.
-	needUser, needPassword := config.SeparateCredentialsNeeded(appCfg)
-	if needUser && appCfg.ConnectionParams.Username == "" {
-		fmt.Print("Enter MongoDB Username: ")
-		var inputUser string
-		fmt.Scanln(&inputUser)
-		appCfg.ConnectionParams.Username = inputUser
-	}
-	if needPassword && appCfg.ConnectionParams.Username != "" && appCfg.ConnectionParams.Password == "" {
-		fmt.Printf("Enter Password for user '%s': ", appCfg.ConnectionParams.Username)
-		bytePassword, _ := term.ReadPassword(int(os.Stdin.Fd()))
-		appCfg.ConnectionParams.Password = string(bytePassword)
-		fmt.Println()
-	}
+	promptCredentials(appCfg, term.IsTerminal(int(os.Stdin.Fd())), os.Stdin, os.Stdout, func() ([]byte, error) {
+		return term.ReadPassword(int(os.Stdin.Fd()))
+	})
 
 	// -----------------------------------------------------------------------
 	// EXECUTION BRANCH 1: RAW INJECTOR MODE
@@ -384,9 +378,9 @@ func main() {
 	}
 
 	log.Printf("[Lifecycle] Init Step 3/3: optional seed (skip_seed=%v, documents_count=%d)", appCfg.SkipSeed, appCfg.DocumentsCount)
-	if !appCfg.SkipSeed && appCfg.DocumentsCount > 0 {
+	if !appCfg.SkipSeed && config.SeedTotal(collectionsCfg.Collections, appCfg.DocumentsCount) > 0 {
 		for _, col := range collectionsCfg.Collections {
-			if err := mongo.InsertRandomDocuments(ctx, conn.Database, col, appCfg.DocumentsCount, appCfg); err != nil {
+			if err := mongo.InsertRandomDocuments(ctx, conn.Database, col, col.SeedCount(appCfg.DocumentsCount), appCfg); err != nil {
 				log.Fatal(err)
 			}
 		}
@@ -411,5 +405,35 @@ func main() {
 			log.Printf("Waiting %s before next iteration...", appCfg.IntervalDelay)
 			time.Sleep(intervalDuration)
 		}
+	}
+}
+
+// promptCredentials asks only for what a URI without credentials needs (a
+// URI with a username and password needs neither prompt), and only when a
+// terminal can answer: a scripted run connects without them instead of
+// waiting for input.
+func promptCredentials(cfg *config.AppConfig, interactive bool, in io.Reader, out io.Writer, readPassword func() ([]byte, error)) {
+	needUser, needPassword := config.SeparateCredentialsNeeded(cfg)
+	needUser = needUser && cfg.ConnectionParams.Username == ""
+	needPassword = needPassword && cfg.ConnectionParams.Password == ""
+	if !interactive {
+		if needUser {
+			logger.Info("Credentials: no username in the URI or settings and no terminal to ask; connecting without authentication (set PLGM_USERNAME and PLGM_PASSWORD to authenticate)")
+		} else if needPassword {
+			logger.Info("Credentials: no password for user '%s' and no terminal to ask; set PLGM_PASSWORD", cfg.ConnectionParams.Username)
+		}
+		return
+	}
+	if needUser {
+		fmt.Fprint(out, "Enter MongoDB Username: ")
+		var inputUser string
+		fmt.Fscanln(in, &inputUser)
+		cfg.ConnectionParams.Username = inputUser
+	}
+	if needPassword && cfg.ConnectionParams.Username != "" {
+		fmt.Fprintf(out, "Enter Password for user '%s': ", cfg.ConnectionParams.Username)
+		bytePassword, _ := readPassword()
+		cfg.ConnectionParams.Password = string(bytePassword)
+		fmt.Fprintln(out)
 	}
 }

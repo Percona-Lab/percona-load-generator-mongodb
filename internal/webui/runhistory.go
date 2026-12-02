@@ -494,6 +494,9 @@ func (s *WebServer) captureDashboardLocked() *RunDashboard {
 		Config: redactRunConfig(cfg, mode),
 		Stats:  dashboardStats(s, collector, charts, duration, total),
 	}
+	if wl := s.dashboardOplog; wl != nil {
+		snap.Config["oplog_workload"] = newOplogRunSummary(wl)
+	}
 	if s.InsightsCache != nil {
 		if raw, err := json.Marshal(s.InsightsCache); err == nil {
 			snap.Insights = raw
@@ -547,6 +550,7 @@ func dashboardLabel(cfg *config.AppConfig, mode string, started time.Time) strin
 		opModeRecord:  "Record",
 		opModeReplay:  "Replay",
 		opModeRaw:     "Raw injector",
+		opModeOplog:   "Oplog workload",
 	}[mode]
 	if name == "" {
 		name = "Run"
@@ -813,6 +817,9 @@ func reportFromDashboard(snap *RunDashboard) report.ReportData {
 				data.ConfigItems = append(data.ConfigItems, report.KV{Key: kv.label, Value: fmt.Sprint(v)})
 			}
 		}
+	}
+	if sum, ok := storedOplogRunSummary(snap.Config); ok {
+		data.OplogItems, data.OplogNotes = sum.reportItems()
 	}
 	if len(snap.Insights) == 0 {
 		if !containsNotice(data.Warnings, analysisUnavailable) {

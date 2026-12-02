@@ -146,3 +146,16 @@ func TestRandomValueWithFakerIntRangeHandlesInvertedBounds(t *testing.T) {
 		t.Fatalf("expected value to be normalized to swapped range [10..20], got %d", v)
 	}
 }
+
+func TestDateMaxAgeSeconds(t *testing.T) {
+	f := config.CollectionField{Type: "date", MaxAgeSeconds: 60}
+	for i := 0; i < 200; i++ {
+		d, ok := RandomValue(f).(time.Time)
+		if !ok {
+			t.Fatalf("date = %T", d)
+		}
+		if age := time.Since(d); age < -time.Second || age > 61*time.Second {
+			t.Fatalf("date %s is %s old, want at most 60s", d, age)
+		}
+	}
+}

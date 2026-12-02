@@ -5,6 +5,56 @@ For each new release, add a new `## vX.Y.Z` section at the top. The release work
 
 ---
 
+## v7.3.0 - Oplog workloads
+
+Build a workload from the writes in an oplog and run it against any server, without keeping any value from the oplog. PLGM keeps your collection and field names and how often each insert, update, delete, and transaction ran, generates every value, and runs it as fast as the server allows.
+
+**Highlights**
+
+**New: Run oplog workload**
+- A new task on the start page. Upload an oplog export (a mongodump of `local.oplog.rs`, or Extended JSON from bsondump or mongoexport; plain, gzip, or zstd), click **Scan**, choose the namespaces, and click **Create workload**. For a sharded cluster, add every shard's oplog.
+- PLGM keeps database, collection, and field names (never renamed), field types and sizes, the update shapes, and how often each operation ran per collection. No value, `_id`, or timestamp from the oplog is stored; every value is generated when the workload runs.
+- Schema changes in the oplog (create, drop, rename, collMod, and so on) are not run. The summary lists them under **DDL not used**. Indexes the oplog creates are created with the collections, before the timed run.
+- **Oplog Workload Summary** shows each collection's share of the operations, the documents it seeds, its indexes, the update and delete shapes, and the operation mix. The mix, transaction, drop, and seed settings are filled in from the oplog and stay editable.
+- Saved oplog workloads are listed under **Use a saved workload**, newest first, and can be deleted. The uploaded oplog is kept on the PLGM server only until the workload is created (at most one hour, never after the UI shuts down).
+
+**New: Runs that follow the oplog**
+- Every run drops and re-creates the selected collections, creates their indexes, and seeds each one with the documents the oplog updated or deleted there.
+- Each collection is picked as often as it was written in the oplog and keeps its own insert/update/delete mix. Transactions run at the oplog's share and size. Every update and delete targets an existing document.
+- Operations run as fast as the server allows. They follow the oplog's mix, not its exact order. An oplog holds no reads, so the workload has none.
+
+**New: Oplog workloads from the command line**
+- `plgm oplog scan FILE...` lists the namespaces with their inserts, updates, deletes, transactions, and the schema changes that will not be run.
+- `plgm oplog import --namespaces db.coll,db.* --out DIR FILE...` writes `collections.json`, `queries.json`, `report.json`, and a ready `settings.yaml`. Run it with `PLGM_URI=... plgm --config DIR/settings.yaml`.
+- `--indexes FILE` (getIndexes output by namespace) and `--source-uri URI` (runs only listCollections and listIndexes) add indexes created before the oplog starts.
+- Run the import where the data lives and share only the output directory: the oplog never leaves those systems, and the directory holds no value from it.
+
+**New: Oplog workloads in reports**
+- The HTML report has an **Oplog Workload** section: workload, oplog files, namespaces, mix, documents seeded, indexes created during setup, update and delete shapes, and the schema changes not run. **Download Summary** includes the same details under `oplog_workload`.
+- Dashboards and stored runs are labelled **Oplog workload**, and the Completed Runs **Mode** column shows each run's task name.
+
+**New: Optional definition fields** (usable by any custom workload)
+- Collections: `documentsCount` (documents to seed), `weight` (how often the collection is picked), and `operationMix` (its own insert/update/delete/find/aggregate split).
+- Queries: `weight` (how often the query is picked among its operation's queries).
+- Date fields: `maxAgeSeconds` (dates within that many seconds of now, for example under a TTL index).
+- Updates and filters: `"<generated>"`, a value generated from the collection definition's field at that path.
+- Without these fields, workloads behave exactly as before.
+
+**Changed: Task names**
+- The start page tasks drop the article: **Run generic workload**, **Run custom workload**, **Stress test**, **Record workload**, **Replay recorded workload**, and the new **Run oplog workload**. The settings headings follow (**Record workload**, **Replay recording**).
+- The six task cards fill a 3x2 grid (2x3 or one column on smaller screens), and **Open completed runs** is a full-width row under them.
+
+**Changed: No credential prompt without a terminal**
+- When the CLI runs from a script or CI (no terminal), it no longer waits for a username or password. It connects without them and logs how to set `PLGM_USERNAME` and `PLGM_PASSWORD`. In a terminal it still asks.
+
+**Fixed: Inserts into the wrong collection**
+- With several collections, an insert could send a document generated for another collection. Each collection now has its own pre-generated documents.
+
+**Fixed: Crash when the refresh rate is not set**
+- A config file without `status_refresh_rate_sec` made every run panic at start. It now defaults to 1 second.
+
+See [Oplog Workloads](./docs/oplog-workloads.md).
+
 ## v7.2.1 - Compare Runs: Clear resets the whole tab
 
 **Fixed: Clear left graphs and settings behind**

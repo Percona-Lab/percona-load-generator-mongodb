@@ -38,11 +38,12 @@ https://github.com/user-attachments/assets/68e07543-2c99-492c-8f1e-e783c0521964
 
    | Task | Use it to |
    | :--- | :--- |
-   | **Run a generic workload** | Load test with the built-in collections and queries. |
-   | **Run a custom workload** | Load test with your own collection and query definitions. |
+   | **Run generic workload** | Load test with the built-in collections and queries. |
+   | **Run custom workload** | Load test with your own collection and query definitions. |
    | **Stress test** | Push raw inserts to find hardware limits ([Raw Injector](./raw-injector.md)). |
-   | **Record a workload** | Save every operation to a file you can replay later. |
-   | **Replay a recorded workload** | Send a saved recording to one or more servers and compare them. |
+   | **Record workload** | Save every operation to a file you can replay later. |
+   | **Replay recorded workload** | Send a saved recording to one or more servers and compare them. |
+   | **Run oplog workload** | Build a workload from the writes in an oplog and run it ([Oplog Workloads](./oplog-workloads.md)). |
    | **Open completed runs** | Reopen the dashboard or report of an earlier run. |
 
 2. Enter the **MongoDB URI**. Workers, duration, and seed size have defaults.

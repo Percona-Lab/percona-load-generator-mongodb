@@ -304,13 +304,18 @@ func TestSelectRandomQueryByType(t *testing.T) {
 }
 
 func TestGenerateInsertQueryAndInsertManyQueryFromCache(t *testing.T) {
-	InsertDocumentCache = make(chan map[string]interface{}, 4)
-	InsertDocumentCache <- map[string]interface{}{"_id": 1, "name": "cached-1"}
-	InsertDocumentCache <- map[string]interface{}{"_id": 2, "name": "cached-2"}
-	InsertDocumentCache <- map[string]interface{}{"_id": 3, "name": "cached-3"}
+	cache := make(chan map[string]interface{}, 4)
+	cache <- map[string]interface{}{"_id": 1, "name": "cached-1"}
+	cache <- map[string]interface{}{"_id": 2, "name": "cached-2"}
+	cache <- map[string]interface{}{"_id": 3, "name": "cached-3"}
+	other := make(chan map[string]interface{}, 1)
+	other <- map[string]interface{}{"_id": 9, "sku": "another collection"}
+	InsertDocumentCaches = map[string]chan map[string]interface{}{"app.users": cache, "app.orders": other}
+	defer func() { InsertDocumentCaches = nil }()
 
 	col := config.CollectionDefinition{
-		Name: "users",
+		DatabaseName: "app",
+		Name:         "users",
 		Fields: map[string]config.CollectionField{
 			"name": {Type: "string"},
 		},
@@ -337,6 +342,9 @@ func TestGenerateInsertQueryAndInsertManyQueryFromCache(t *testing.T) {
 	doc1, ok := docs[1].(map[string]interface{})
 	if !ok || doc1["name"] != "cached-3" {
 		t.Fatalf("expected second insertMany doc from cache, got %#v", docs[1])
+	}
+	if len(other) != 1 {
+		t.Fatal("an insert into users took a document cached for orders")
 	}
 }
 

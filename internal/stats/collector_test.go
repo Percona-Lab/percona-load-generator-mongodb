@@ -411,3 +411,19 @@ func TestAccuracyCounters(t *testing.T) {
 		t.Fatalf("unexpected targeting counters: %+v", acc)
 	}
 }
+
+func TestMonitorZeroRefreshRateUsesOneSecond(t *testing.T) {
+	origTickerFactory := monitorTickerFactory
+	defer func() { monitorTickerFactory = origTickerFactory }()
+	var got time.Duration
+	monitorTickerFactory = func(d time.Duration) (<-chan time.Time, func()) {
+		got = d
+		return make(chan time.Time), func() {}
+	}
+	done := make(chan struct{})
+	close(done)
+	captureStdout(t, func() { NewCollector().Monitor(done, 0, 1, false, false, "", true) })
+	if got != time.Second {
+		t.Fatalf("interval = %s, want 1s", got)
+	}
+}

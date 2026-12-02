@@ -90,6 +90,12 @@ type WebServer struct {
 	replayCompares []*replaycompare.Report
 	// trafficImports are the kept converted recordings, oldest first.
 	trafficImports []*trafficImport
+	// oplogState holds scanned oplog uploads and the saved oplog workloads
+	// file (created on first use).
+	oplogOnce  sync.Once
+	oplogState *oplogState
+	// dashboardOplog is the oplog workload of the current run, if any.
+	dashboardOplog *OplogWorkload
 	// recordingDirs are listed by /api/recordings (from the startup
 	// config); sessionRecordings are files record runs wrote, oldest first.
 	recordingDirs     []string
@@ -306,6 +312,8 @@ func (s *WebServer) Start(port int) error {
 	mux.HandleFunc("/api/import-traffic", s.handleImportTraffic)
 	mux.HandleFunc("/api/import-traffic/", s.handleImportTrafficItem)
 	mux.HandleFunc("/api/recordings", s.handleRecordings)
+	mux.HandleFunc("/api/oplog/scan", s.handleOplogScan)
+	mux.HandleFunc("/api/oplog/workloads", s.handleOplogWorkloads)
 	mux.HandleFunc("/api/saved-settings", s.handleSavedSettings)
 	mux.HandleFunc("/api/saved-settings/item", s.handleSavedSettingItem)
 	mux.HandleFunc("/api/shutdown", s.handleShutdown)
@@ -1030,15 +1038,33 @@ func (s *WebServer) handleStartRun(w http.ResponseWriter, r *http.Request) {
 	if mode == "" {
 		mode = inferDashboardMode(cfg)
 	}
+	// An oplog run uses the definitions its saved workload created.
+	var oplogRun *OplogWorkload
+	if mode == opModeOplog {
+		wl, err := s.oplogWorkload(strings.TrimSpace(r.FormValue("oplog_workload_id")))
+		if err != nil {
+			msg := "choose an oplog workload: " + err.Error()
+			s.abortRun(msg)
+			writeStartError(w, http.StatusBadRequest, msg)
+			return
+		}
+		oplogRun = wl
+	}
+	collectionDefID := strings.TrimSpace(r.FormValue("collection_definition_id"))
+	queryDefID := strings.TrimSpace(r.FormValue("query_definition_id"))
+	if oplogRun != nil {
+		collectionDefID, queryDefID = oplogRun.CollectionDefinitionID, oplogRun.QueryDefinitionID
+	}
 	s.mu.Lock()
 	s.dashboardMode = mode
+	s.dashboardOplog = oplogRun
 	s.mu.Unlock()
 
 	var customCollections *config.CollectionsFile
 	var customQueries *config.QueriesFile
 
 	if !cfg.DefaultWorkload {
-		if defID := strings.TrimSpace(r.FormValue("collection_definition_id")); defID != "" {
+		if defID := collectionDefID; defID != "" {
 			def, err := s.getDefinition(definitions.KindCollection, defID)
 			if err != nil {
 				s.abortRun("Failed to load selected collection definition: " + err.Error())
@@ -1055,7 +1081,7 @@ func (s *WebServer) handleStartRun(w http.ResponseWriter, r *http.Request) {
 		}
 
 		collFile, _, err := r.FormFile("collections_file")
-		if err == nil && customCollections == nil {
+		if err == nil && customCollections == nil && oplogRun == nil {
 			defer collFile.Close()
 			b, readErr := io.ReadAll(collFile)
 			if readErr != nil {
@@ -1088,7 +1114,7 @@ func (s *WebServer) handleStartRun(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		if defID := strings.TrimSpace(r.FormValue("query_definition_id")); defID != "" {
+		if defID := queryDefID; defID != "" {
 			def, err := s.getDefinition(definitions.KindQuery, defID)
 			if err != nil {
 				s.abortRun("Failed to load selected query definition: " + err.Error())
@@ -1126,7 +1152,7 @@ func (s *WebServer) handleStartRun(w http.ResponseWriter, r *http.Request) {
 		}
 
 		queryFile, queryHeader, err := r.FormFile("queries_file")
-		if err == nil && customQueries == nil {
+		if err == nil && customQueries == nil && oplogRun == nil {
 			defer queryFile.Close()
 			b, readErr := io.ReadAll(queryFile)
 			if readErr != nil {
@@ -1625,10 +1651,10 @@ func (s *WebServer) handleStartRun(w http.ResponseWriter, r *http.Request) {
 		s.addLifecycleEventLocked("init", "Index creation finished")
 		s.mu.Unlock()
 
-		if !cfg.SkipSeed && cfg.DocumentsCount > 0 {
+		if !cfg.SkipSeed && config.SeedTotal(collectionsCfg.Collections, cfg.DocumentsCount) > 0 {
 			// Progress is in documents, not collections, so one large collection
 			// moves past 0% as batches land instead of jumping only when it finishes.
-			totalDocs := len(collectionsCfg.Collections) * cfg.DocumentsCount
+			totalDocs := config.SeedTotal(collectionsCfg.Collections, cfg.DocumentsCount)
 			if totalDocs < 1 {
 				totalDocs = 1
 			}
@@ -1653,7 +1679,7 @@ func (s *WebServer) handleStartRun(w http.ResponseWriter, r *http.Request) {
 					}
 					s.mu.Unlock()
 				})
-				if err := insertRandomDocsFn(colCtx, benchConn.Database, col, cfg.DocumentsCount, cfg); err != nil {
+				if err := insertRandomDocsFn(colCtx, benchConn.Database, col, col.SeedCount(cfg.DocumentsCount), cfg); err != nil {
 					msg := fmt.Sprintf("Failed during data seeding: %v", err)
 					log.Println("UI Run Error:", msg)
 					s.mu.Lock()
@@ -1662,7 +1688,7 @@ func (s *WebServer) handleStartRun(w http.ResponseWriter, r *http.Request) {
 					s.mu.Unlock()
 					return
 				}
-				doneDocs += cfg.DocumentsCount
+				doneDocs += col.SeedCount(cfg.DocumentsCount)
 				s.mu.Lock()
 				if doneDocs > s.LifecycleStepDone {
 					s.setLifecycleStepProgressLocked(doneDocs, totalDocs)
@@ -1862,6 +1888,7 @@ func (s *WebServer) handleStats(w http.ResponseWriter, r *http.Request) {
 	}
 	outcomeFile := runOutcomeFile(s.AppConfig)
 	recordingFile := runRecordingFile(s.AppConfig)
+	oplogRun := s.dashboardOplog
 	curIter := s.CurrentIteration
 	totIter := s.TotalIterations
 	isWait := s.IsWaiting
@@ -2105,6 +2132,9 @@ func (s *WebServer) handleStats(w http.ResponseWriter, r *http.Request) {
 	if g := collector.GeneratedTraffic(); g != nil {
 		statsResp["generatedTraffic"] = g
 	}
+	if oplogRun != nil {
+		statsResp["oplogWorkload"] = newOplogRunSummary(oplogRun)
+	}
 	json.NewEncoder(w).Encode(statsResp)
 }
 
@@ -2180,6 +2210,7 @@ func (s *WebServer) buildReportData() report.ReportData {
 	isRunning := s.IsRunning
 	completedAt := s.CompletedAt
 	plan := s.multiTarget
+	oplogRun := s.dashboardOplog
 	s.mu.Unlock()
 
 	data := report.ReportData{
@@ -2254,6 +2285,9 @@ func (s *WebServer) buildReportData() report.ReportData {
 		}
 		data.GeneratedTrafficItems = generatedTrafficItems(collector.GeneratedTraffic())
 		data.MultiTargetItems, data.MultiTargetNotes = multiTargetReportItems(plan)
+		if oplogRun != nil {
+			data.OplogItems, data.OplogNotes = newOplogRunSummary(oplogRun).reportItems()
+		}
 		for _, hp := range collector.LatencyHeatmap() {
 			data.Heatmap = append(data.Heatmap, report.HeatmapPoint{
 				ElapsedSec: hp.ElapsedSec, Count: hp.Count, P50: hp.P50, P95: hp.P95, P99: hp.P99, Max: hp.Max,
@@ -2656,6 +2690,7 @@ func (s *WebServer) handleShutdown(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(500 * time.Millisecond)
 		log.Println("Shutdown requested via Web UI. Exiting application...")
 		s.removeTrafficImports()
+		s.removeOplogUploads()
 		os.Exit(0)
 	}()
 }

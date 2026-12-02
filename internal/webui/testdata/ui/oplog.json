@@ -1,0 +1,276 @@
+{
+  "scan": {
+    "scan": {
+      "ddl_by_command": {
+        "collMod": 1,
+        "commitIndexBuild": 3,
+        "create": 4,
+        "createIndexes": 1,
+        "drop": 1,
+        "renameCollection": 1,
+        "startIndexBuild": 3
+      },
+      "entries": 103,
+      "files": [
+        "oplog.bson"
+      ],
+      "formats": [
+        "bson"
+      ],
+      "namespaces": [
+        {
+          "ddl": {
+            "create": 1
+          },
+          "deletes": 0,
+          "inserts": 5,
+          "namespace": "analytics.events",
+          "span_seconds": 0,
+          "transaction_ops": 0,
+          "transactions": 0,
+          "updates": 0
+        },
+        {
+          "ddl": {
+            "collMod": 1,
+            "create": 1
+          },
+          "deletes": 0,
+          "inserts": 10,
+          "namespace": "shop.customers",
+          "span_seconds": 0,
+          "transaction_ops": 3,
+          "transactions": 3,
+          "updates": 3
+        },
+        {
+          "ddl": {
+            "commitIndexBuild": 3,
+            "create": 1,
+            "createIndexes": 1,
+            "startIndexBuild": 3
+          },
+          "deletes": 5,
+          "inserts": 63,
+          "namespace": "shop.orders",
+          "span_seconds": 0,
+          "transaction_ops": 5,
+          "transactions": 3,
+          "updates": 57
+        },
+        {
+          "ddl": {
+            "create": 1,
+            "renameCollection": 1
+          },
+          "deletes": 0,
+          "inserts": 1,
+          "namespace": "shop.tmp",
+          "span_seconds": 0,
+          "transaction_ops": 0,
+          "transactions": 0,
+          "updates": 0
+        }
+      ],
+      "operations": 144,
+      "skipped_by_reason": {
+        "internal_namespace": 9
+      },
+      "span_seconds": 1,
+      "warnings": []
+    },
+    "token": "fixture-token"
+  },
+  "workload": {
+    "collection_definition_id": "fixture-collections",
+    "created_at": "2026-11-24T00:00:00Z",
+    "files": [
+      "oplog.bson"
+    ],
+    "id": "fixture-workload-1",
+    "name": "Shop oplog",
+    "namespaces": [
+      "shop.orders",
+      "shop.customers"
+    ],
+    "queries": [
+      {
+        "collection": "shop.customers",
+        "label": "update: set tier",
+        "operation": "update",
+        "weight": 3
+      },
+      {
+        "collection": "shop.orders",
+        "label": "update: set archived",
+        "operation": "update",
+        "weight": 15
+      },
+      {
+        "collection": "shop.orders",
+        "label": "update: set qty, status",
+        "operation": "update",
+        "weight": 13
+      },
+      {
+        "collection": "shop.orders",
+        "label": "update: set address.city",
+        "operation": "update",
+        "weight": 10
+      },
+      {
+        "collection": "shop.orders",
+        "label": "update: set qty",
+        "operation": "update",
+        "weight": 7
+      },
+      {
+        "collection": "shop.orders",
+        "label": "delete by _id",
+        "operation": "delete",
+        "weight": 5
+      },
+      {
+        "collection": "shop.orders",
+        "label": "update: set items.0",
+        "operation": "update",
+        "weight": 5
+      },
+      {
+        "collection": "shop.orders",
+        "label": "update: set items.0.sku",
+        "operation": "update",
+        "weight": 3
+      },
+      {
+        "collection": "shop.orders",
+        "label": "update: set status",
+        "operation": "update",
+        "weight": 2
+      },
+      {
+        "collection": "shop.orders",
+        "label": "update: set customer_email, qty, status, total",
+        "operation": "update",
+        "weight": 1
+      },
+      {
+        "collection": "shop.orders",
+        "label": "update: unset prefs",
+        "operation": "update",
+        "weight": 1
+      }
+    ],
+    "query_definition_id": "fixture-queries",
+    "report": {
+      "ddl_not_used": {
+        "collMod": 1,
+        "commitIndexBuild": 3,
+        "create": 2,
+        "createIndexes": 1,
+        "startIndexBuild": 3
+      },
+      "entries": 103,
+      "files": [
+        "oplog.bson"
+      ],
+      "formats": [
+        "bson"
+      ],
+      "namespaces": [
+        {
+          "ddl": {
+            "collMod": 1,
+            "create": 1
+          },
+          "deletes": 0,
+          "documents_to_seed": 3,
+          "indexes": [],
+          "inserts": 10,
+          "namespace": "shop.customers",
+          "queries": 3,
+          "span_seconds": 0,
+          "transaction_ops": 3,
+          "transactions": 3,
+          "updates": 3
+        },
+        {
+          "ddl": {
+            "commitIndexBuild": 3,
+            "create": 1,
+            "createIndexes": 1,
+            "startIndexBuild": 3
+          },
+          "deletes": 5,
+          "documents_to_seed": 51,
+          "indexes": [
+            {
+              "dropped_options": [
+                "createIndexes"
+              ],
+              "name": "customer_email_1",
+              "source": "oplog"
+            },
+            {
+              "name": "status_created_partial",
+              "source": "oplog"
+            },
+            {
+              "name": "created_ttl",
+              "source": "oplog"
+            },
+            {
+              "dropped_options": [
+                "partialFilterExpression"
+              ],
+              "name": "total_partial_range",
+              "source": "oplog"
+            }
+          ],
+          "inserts": 63,
+          "namespace": "shop.orders",
+          "queries": 21,
+          "span_seconds": 0,
+          "transaction_ops": 5,
+          "transactions": 3,
+          "updates": 57
+        }
+      ],
+      "note": "No customer values are stored: the definitions hold field names, types, generators, and placeholders taken from the oplog; every value is generated when the workload runs. Schema changes (DDL) in the oplog are not run; indexes the oplog creates are created with the collections.",
+      "operations": 138,
+      "settings": {
+        "aggregate_percent": 0,
+        "delete_percent": 3,
+        "drop_collections": true,
+        "find_percent": 0,
+        "insert_percent": 52,
+        "max_transaction_ops": 4,
+        "skip_seed": false,
+        "transaction_percent": 2,
+        "update_percent": 43,
+        "use_transactions": true
+      },
+      "skipped_by_reason": {
+        "internal_namespace": 9,
+        "namespace_not_selected": 10
+      },
+      "span_seconds": 0,
+      "transactions": 3,
+      "warnings": [
+        "shop.orders: 1 sub-document(s) use data as field names; they are generated without their keys"
+      ]
+    },
+    "settings": {
+      "aggregate_percent": 0,
+      "delete_percent": 3,
+      "drop_collections": true,
+      "find_percent": 0,
+      "insert_percent": 52,
+      "max_transaction_ops": 4,
+      "skip_seed": false,
+      "transaction_percent": 2,
+      "update_percent": 43,
+      "use_transactions": true
+    }
+  }
+}

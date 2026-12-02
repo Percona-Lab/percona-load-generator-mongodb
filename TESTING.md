@@ -67,6 +67,7 @@ Tests for the load-modeling / analysis features live next to their packages:
 | Replay comparison | `internal/replaycompare`, `internal/webui`, `cmd/plgm` | `compare_test.go`, `replay_compare_test.go`; DOM tests in `uitest/replay_compare.test.mjs` |
 | Traffic import | `internal/trafficimport`, `internal/mongo`, `internal/webui`, `cmd/plgm` | fixtures in `internal/trafficimport/testdata`; `traffic_import_test.go`, `import_traffic_test.go`; DOM tests in `uitest/traffic_import.test.mjs` |
 | Settings explanations (On/Off text) | `internal/webui` | DOM tests in `uitest/settings_explanations.test.mjs` |
+| Oplog workloads | `internal/oplogimport`, `internal/mongo`, `internal/config`, `internal/datagen`, `internal/webui`, `cmd/plgm` | Real MongoDB 8.0 oplog fixture (`internal/oplogimport/testdata`, regenerate with `gen_fixture.sh`); canary test that no value reaches the output; `BenchmarkAnalyzeMemory` (flat heap); `generated_values_test.go`, `collection_mix_test.go` (draws unchanged without the new fields); `oplog_test.go`, `oplog_workload_test.go`; DOM tests in `uitest/oplog_workload.test.mjs` |
 | Multi-target replay, reads-only replay, starting-data fingerprint | `internal/multitarget`, `internal/mongo`, `internal/config`, `internal/workloadrec`, `internal/webui`, `cmd/plgm` | Sequential/concurrent plans with fakes under `-race`; `TestConcurrent*Target*`, `TestReplayReadsOnly*`, `TestDataFingerprint*`; DOM tests in `uitest/multi_target.test.mjs` |
 
 Timing-sensitive tests (pacing) assert lower bounds / ranges rather than
@@ -160,6 +161,24 @@ without the message text. Both create and drop their own databases.
 ```bash
 PLGM_IT_MONGO_URI='mongodb://127.0.0.1:30777' \
 go test -tags=integration ./internal/mongo -run 'TestWorkloadDeterministicIntegration|TestWorkloadOutcomesIntegration' -v -count=1
+```
+
+### Oplog Workload Integration Test
+
+`TestOplogWorkloadIntegration` writes known traffic with canary values (inserts,
+nested/array/`$inc` updates, deletes, transactions), reads those oplog entries,
+derives a workload, and runs it on a fresh database. It asserts no canary value
+reached the definitions, updates and deletes found their documents (>= 95% / 90%),
+no reads were sent, transactions ran, the mix is within 2 points (plus the
+transaction share), and the oplog's unique index exists. It needs a replica set
+(an oplog and transactions); against a standalone it skips. A throwaway
+single-node replica set:
+
+```bash
+mkdir -p /tmp/plgm-rs && mongod --replSet rs0 --port 27951 --dbpath /tmp/plgm-rs --fork --logpath /tmp/plgm-rs/log
+mongosh --port 27951 --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27951"}]})'
+PLGM_IT_MONGO_URI='mongodb://127.0.0.1:27951/?replicaSet=rs0' \
+go test -tags=integration ./internal/mongo -run TestOplogWorkloadIntegration -v -count=1
 ```
 
 ### Multi-Target Replay Integration Test

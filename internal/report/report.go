@@ -214,6 +214,10 @@ type ReportData struct {
 	// PLGM host. Empty for a single-target run.
 	MultiTargetItems []KV
 	MultiTargetNotes []string
+	// OplogItems describes the oplog workload a run used (names and counts
+	// only); empty for any other run.
+	OplogItems []KV
+	OplogNotes []string
 
 	Latency []LatencyRow
 	Heatmap []HeatmapPoint

@@ -22,7 +22,7 @@ active worker counts are exposed in `/api/stats` (`concurrencyTarget`,
 
 **In the Web UI:**
 
-1. Choose **Run a generic workload** or **Run a custom workload**, then find **Workload Control** in **Basic settings**.
+1. Choose **Run generic workload** or **Run custom workload**, then find **Workload Control** in **Basic settings**.
 2. Set **Duration (e.g. 60s, 5m)** for the whole run.
 3. Pick a **Load Profile**. The fields for that profile appear:
    - **Fixed**: **Concurrency (Active Workers)**.
@@ -182,7 +182,7 @@ rather than failing the whole inference.
 
 **In the Web UI:**
 
-1. Choose **Run a custom workload** (or **Record a workload** with custom definitions), turn on **Advanced**, and open **Data & queries > Schema Inference from Query Logs**.
+1. Choose **Run custom workload** (or **Record workload** with custom definitions), turn on **Advanced**, and open **Data & queries > Schema Inference from Query Logs**.
 2. Paste the log lines or documents into the text box.
 3. Click **Infer Schema** and review the suggested collections, queries, and mix.
 4. Click **Apply Suggested Mix** to fill the **Operation Mix Allocation** fields.

@@ -743,6 +743,9 @@ func (c *Collector) Monitor(done <-chan struct{}, refreshRateSec int, concurrenc
 		isSilent = silent[0]
 	}
 
+	if refreshRateSec <= 0 {
+		refreshRateSec = 1 // a zero interval would panic the ticker
+	}
 	tickerC, stopTicker := monitorTickerFactory(time.Duration(refreshRateSec) * time.Second)
 	defer stopTicker()
 

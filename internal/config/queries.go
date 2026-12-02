@@ -11,6 +11,13 @@ import (
 	"github.com/Percona-Lab/percona-load-generator-mongodb/resources"
 )
 
+// GeneratedValue is replaced on every operation by a value of the collection
+// definition's field at that path (a random string when the path is not
+// defined). In an update document every other value is sent as written; in a
+// filter it takes the value of an existing record when one is used, like the
+// other placeholders, and keeps its type.
+const GeneratedValue = "<generated>"
+
 type QueryDefinition struct {
 	Database    string                 `json:"database" yaml:"database"`
 	Collection  string                 `json:"collection" yaml:"collection"`
@@ -25,6 +32,10 @@ type QueryDefinition struct {
 	Limit       int64                  `json:"limit,omitempty" yaml:"limit,omitempty"`
 	Update      map[string]interface{} `json:"update,omitempty" yaml:"update,omitempty"`
 	Upsert      bool                   `json:"upsert,omitempty" yaml:"upsert,omitempty"`
+	// Weight is how often the query is picked relative to the other queries
+	// of its operation and collection. When none of them sets it, every query
+	// is equally likely; when some do, a missing weight counts as 1.
+	Weight int `json:"weight,omitempty" yaml:"weight,omitempty"`
 
 	SourceFile      string `json:"-" yaml:"-"`
 	SourceType      string `json:"-" yaml:"-"`
@@ -277,6 +288,9 @@ func NormalizeAndValidateQueries(defs []QueryDefinition) error {
 		}
 		if strings.TrimSpace(q.Collection) == "" {
 			return fmt.Errorf("query at index %d is missing required field 'collection'", i)
+		}
+		if q.Weight < 0 {
+			return fmt.Errorf("query at index %d (%s) has a negative weight", i, q.Operation)
 		}
 
 		switch q.Operation {

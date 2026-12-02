@@ -11,6 +11,7 @@ Use it to:
 * **Compare runs and servers on the same charts.** Put the throughput and latency of runs from different days, or of different servers, on top of each other, and watch a running workload draw against the finished ones.
 * **Repeat a run with the same settings.** Every run's settings are saved automatically, and you load any of them by choosing it from a list.
 * **Test upgrades and migrations.** Record a workload once, then replay the exact same operations on up to eight servers in one run and compare results and latency operation by operation. You can also replay traffic captured from your mongod logs.
+* **Run your production write traffic without your data.** Build a workload from an oplog: PLGM keeps your collection and field names and how often each insert, update, and delete ran, generates every value, and runs it as fast as the server allows.
 
 It ships as a single binary with an embedded Web UI, uses all available CPUs by default (`GOMAXPROCS`), and is fully configurable through `config.yaml`, environment variables, or the browser.
 
@@ -68,7 +69,7 @@ Download [`config.yaml`](./config.yaml) and set your connection string. The buil
 ./bin/plgm
 ```
 
-In the UI, choose **Run a generic workload**, enter your **MongoDB URI**, and click **Launch Workload**. See [Web UI](./docs/web-ui.md#your-first-run) for a step-by-step first run.
+In the UI, choose **Run generic workload**, enter your **MongoDB URI**, and click **Launch Workload**. See [Web UI](./docs/web-ui.md#your-first-run) for a step-by-step first run.
 
 ---
 
@@ -86,6 +87,7 @@ Each guide explains a feature, shows how to set it up in the Web UI step by step
 | [Concurrency Sweep](./docs/concurrency-sweep.md) | Run the same workload at 4, 8, 16, 32 workers, one run each, and see where more workers stop helping |
 | [Compare Runs](./docs/compare-runs.md) | Throughput and latency of several runs or servers on the same charts, with examples; saving and loading run settings is in the Web UI guide |
 | [Trends and History](./docs/trends-and-history.md) | Run history, labels and pinning, comparing runs, run matrix, sharing, and where history is stored |
+| [Oplog Workloads](./docs/oplog-workloads.md) | Build a workload from an oplog's writes (namespaces you choose, no values kept), from the Web UI or `plgm oplog scan`/`import` |
 | [Record and Replay](./docs/record-and-replay.md) | Upgrade testing: recording, replaying, deterministic traffic, outcomes, comparing replays, multi-target replay, and importing captured traffic |
 | [Reports and Exports](./docs/reports-and-exports.md) | CSV metrics export, JSON summary, and HTML run report |
 | [Raw Injector](./docs/raw-injector.md) | High-throughput hardware stress test mode |

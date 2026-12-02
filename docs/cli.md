@@ -46,6 +46,15 @@ Two subcommands support upgrade testing; see [Record and Replay](./record-and-re
 ./plgm import-traffic LOG    # Convert mongod logs / system.profile exports into a recording
 ```
 
+`plgm oplog` builds a workload from an oplog; see [Oplog Workloads](./oplog-workloads.md):
+
+```bash
+./plgm oplog scan FILE...                                    # List the namespaces and their writes
+./plgm oplog import --namespaces db.coll,db.* --out DIR FILE... # Write the definitions and settings.yaml
+```
+
+Without a terminal (scripts, CI), PLGM does not prompt for credentials: it connects without them and logs how to set `PLGM_USERNAME` and `PLGM_PASSWORD`.
+
 ## CLI Usage
 
 To view the full usage guide, including available flags and environment variables, run the help command:
@@ -62,6 +71,7 @@ Examples:
   ./plgm --help             # Show this help message
   ./plgm compare-replays A B # Compare two replay/deterministic outcome files (see compare-replays --help)
   ./plgm import-traffic LOG  # Convert mongod logs / system.profile exports into a recording (see import-traffic --help)
+  ./plgm oplog scan|import   # Build a workload from the writes in an oplog (see oplog --help)
 
 Flags:
   -config string

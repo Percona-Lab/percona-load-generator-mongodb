@@ -109,6 +109,15 @@ const reportTemplate = `<!DOCTYPE html>
     {{range .MultiTargetNotes}}<p class="muted">{{.}}</p>{{end}}
   </section>
   {{end}}
+  {{if .OplogItems}}
+  <section id="oplog-workload">
+    <h2>Oplog Workload</h2>
+    <div class="kv">
+      {{range .OplogItems}}<div><span class="k">{{.Key}}</span><span>{{.Value}}</span></div>{{end}}
+    </div>
+    {{range .OplogNotes}}<p class="muted">{{.}}</p>{{end}}
+  </section>
+  {{end}}
 
   <section>
     <h2>Latency by Operation (ms)</h2>

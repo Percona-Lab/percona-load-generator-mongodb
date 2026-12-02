@@ -120,9 +120,9 @@ func (s *WebServer) startMultiTarget(w http.ResponseWriter, ctx context.Context,
 		if err := createIndexesFn(ctx, database, file); err != nil {
 			return fmt.Errorf("create indexes: %w", err)
 		}
-		if !t.Config.SkipSeed && t.Config.DocumentsCount > 0 {
+		if !t.Config.SkipSeed && config.SeedTotal(t.Collections, t.Config.DocumentsCount) > 0 {
 			for _, col := range t.Collections {
-				if err := insertRandomDocsFn(ctx, database, col, t.Config.DocumentsCount, t.Config); err != nil {
+				if err := insertRandomDocsFn(ctx, database, col, col.SeedCount(t.Config.DocumentsCount), t.Config); err != nil {
 					return fmt.Errorf("seed %s: %w", col.Name, err)
 				}
 			}

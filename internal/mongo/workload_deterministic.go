@@ -298,7 +298,7 @@ func newDetWorker(id int, wCfg workloadConfig) *detWorker {
 	}
 	w.rng = rand.New(&w.src)
 	w.faker = &gofakeit.Faker{Rand: w.rng}
-	if len(wCfg.collections) > 0 {
+	if len(wCfg.collections) > 0 && fastPathAllowed(wCfg.collections[0]) {
 		col := wCfg.collections[0]
 		setup := &gofakeit.Faker{Rand: rand.New(&splitMix64{s: deriveOpSeed(run.seed, run.iteration, id, 0)})}
 		gen := func() map[string]interface{} { return workloads.GenerateDocumentWithFaker(col, wCfg.appConfig, setup) }
@@ -368,7 +368,7 @@ func (w *detWorker) addOwn(ns string, doc map[string]interface{}) {
 // fillPlaceholders resolves the placeholders of v in sorted key order and
 // reports whether an existing record supplied the values.
 func (w *detWorker) fillPlaceholders(v interface{}, col config.CollectionDefinition, ns string) bool {
-	po := &placeholderOptions{rng: w.rng, sortedKeys: true}
+	po := &placeholderOptions{rng: w.rng, sortedKeys: true, col: &col}
 	if hit := w.wCfg.appConfig.ExistingRecordHitRate; hit > 0 && w.rng.Intn(100) < hit {
 		if rec, ok := w.pickExisting(col, ns); ok {
 			po.useExisting, po.existingRecord = true, rec
@@ -410,8 +410,8 @@ func (w *detWorker) generate(seq uint64) *detOp {
 			op.pause += time.Duration(rng.Int63n(int64(wCfg.thinkJitter) + 1))
 		}
 	}
-	col := wCfg.collections[rng.Intn(len(wCfg.collections))]
-	opType := selectOperation(wCfg.percentages, rng)
+	col := pickCollection(wCfg.collections, rng)
+	opType := nextOperation(col, wCfg.percentages, rng)
 	if opType == "transaction" {
 		if cfg.UseTransactions {
 			w.generateTransaction(op)
@@ -479,7 +479,7 @@ func (w *detWorker) generate(seq uint64) *detOp {
 		batch = 10
 	}
 	op.req = opRequest{
-		opType: opType, col: col, filter: canonicalValue(filter), update: canonicalValue(q.Update), projection: canonicalValue(q.Projection),
+		opType: opType, col: col, filter: canonicalValue(filter), update: canonicalValue(resolveGeneratedValues(q.Update, col, rng)), projection: canonicalValue(q.Projection),
 		upsert: q.Upsert, findLimit: findLimit, findBatch: batch, usedExisting: usedExisting,
 		q: q, filterMap: filter, pipelineIn: pipeline,
 	}
@@ -565,11 +565,8 @@ func (w *detWorker) generateTransaction(op *detOp) {
 	recorded := bson.A{}
 	docIndex := 0
 	for i := 0; i < numOps; i++ {
-		col := wCfg.collections[rng.Intn(len(wCfg.collections))]
-		innerOp := selectOperation(wCfg.percentages, rng)
-		if innerOp == "aggregate" || innerOp == "transaction" {
-			innerOp = "find"
-		}
+		col := pickCollection(wCfg.collections, rng)
+		innerOp := innerOperation(col, wCfg.percentages, rng)
 		ns := collectionNamespace(wCfg.database, col)
 		tx := txInnerOp{opType: innerOp, col: col}
 		switch innerOp {
@@ -593,7 +590,7 @@ func (w *detWorker) generateTransaction(op *detOp) {
 			}
 			filter := cloneMap(q.Filter)
 			w.fillPlaceholders(filter, col, ns)
-			tx.filter, tx.update, tx.upsert, tx.filterMap = canonicalValue(filter), canonicalValue(q.Update), q.Upsert, filter
+			tx.filter, tx.update, tx.upsert, tx.filterMap = canonicalValue(filter), canonicalValue(resolveGeneratedValues(q.Update, col, rng)), q.Upsert, filter
 		}
 		op.txOps = append(op.txOps, tx)
 		recorded = append(recorded, txInnerCommand(wCfg.database, &op.txOps[len(op.txOps)-1]))

@@ -339,7 +339,7 @@ test('setup has one launch control and the mode cards are a single radiogroup', 
     const group = doc.querySelector('.mode-grid');
     assert.equal(group.getAttribute('role'), 'radiogroup');
     const cards = [...group.querySelectorAll('.mode-card')];
-    assert.equal(cards.length, 5);
+    assert.equal(cards.length, 6);
     cards.forEach(btn => assert.equal(btn.getAttribute('role'), 'radio'));
     assert.equal(doc.getElementById('effectiveSummary').closest('#formFooter').id, 'formFooter');
 });
@@ -402,7 +402,7 @@ test('the opening page explains each task and offers completed runs as a seconda
     const group = doc.querySelector('.mode-grid');
     assert.equal(group.getAttribute('aria-labelledby'), 'modePickerTitle');
     const cards = [...group.querySelectorAll('.mode-card')];
-    assert.deepEqual(cards.map(c => c.dataset.mode), ['generic', 'custom', 'raw', 'record', 'replay']);
+    assert.deepEqual(cards.map(c => c.dataset.mode), ['generic', 'custom', 'raw', 'record', 'replay', 'oplog']);
     for (const c of cards) {
         assert.equal(c.tagName, 'BUTTON', 'the whole card is the control');
         assert.ok(c.querySelector('.mode-card-icon svg'), `${c.dataset.mode} icon`);

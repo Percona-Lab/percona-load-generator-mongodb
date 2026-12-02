@@ -86,7 +86,7 @@ The same analysis is in **Download Summary** (JSON) and **Export HTML Report**. 
 
 The repo includes a demo with one deliberately unindexed query: [`resources/collections/query_analysis_demo.json`](../resources/collections/query_analysis_demo.json) and [`resources/queries/query_analysis_demo.json`](../resources/queries/query_analysis_demo.json). The screenshots above come from it.
 
-1. Choose **Run a custom workload**. In **Data & Query Definitions**, import both files with **Save to Library**. They're selected for you.
+1. Choose **Run custom workload**. In **Data & Query Definitions**, import both files with **Save to Library**. They're selected for you.
 2. Set **Seed Document Count** to `100000` and **Duration** to `60s`.
 3. Optional: set **Slow Threshold** to `10` ms so the slow update is listed under Slow Queries.
 4. Click **Launch Workload**, then open **Query & Index Analysis** when it finishes.

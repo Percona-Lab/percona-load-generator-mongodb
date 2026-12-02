@@ -146,6 +146,7 @@ What's in it, top to bottom:
 - **Duration, total ops, and average throughput** for the whole run.
 - **Configuration**: target, workers, duration, and the operation mix.
 - **Load Profile** and **Pacing & Access Pattern**, when you used them.
+- **Oplog Workload**, for an [oplog workload](./oplog-workloads.md#reports): the workload, oplog files, namespaces, mix, documents seeded, indexes, and the schema changes not run. The JSON summary has the same details under `oplog_workload`.
 - **Latency by Operation**: count, avg, min, max, p95, and p99 per operation type. This is the table to quote.
 - **Latency Over Time** and the latency heatmap.
 - Post-run insights and warnings, and the recording, replay, and per-target sections for Record & Replay runs.

@@ -95,7 +95,26 @@ func (req *opRequest) identity() opIdentity {
 
 func (req *opRequest) executableQuery() *stats.ExecutableQuery {
 	if req.line == nil {
-		return buildExecutableQuery(req.opType, req.col.DatabaseName, req.q, req.filterMap, req.pipelineIn, req.findLimit)
+		q := req.q
+		// With generated values (config.GeneratedValue), sample the update as
+		// sent; other updates keep the definition's, as before.
+		switch u := req.update.(type) {
+		case map[string]interface{}:
+			if !containsGenerated(q.Update) {
+				break
+			}
+			q.Update = u
+		case bson.D:
+			if !containsGenerated(q.Update) {
+				break
+			}
+			m := make(map[string]interface{}, len(u))
+			for _, e := range u {
+				m[e.Key] = e.Value
+			}
+			q.Update = m
+		}
+		return buildExecutableQuery(req.opType, req.col.DatabaseName, q, req.filterMap, req.pipelineIn, req.findLimit)
 	}
 	update, _ := runtimeValue(req.update, "", false).(map[string]interface{})
 	q := config.QueryDefinition{Projection: req.runtimeProjection(), Update: update, Upsert: req.upsert}

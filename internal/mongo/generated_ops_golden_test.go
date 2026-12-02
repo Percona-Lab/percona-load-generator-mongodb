@@ -45,7 +45,7 @@ func generatedOpsSeeded(t *testing.T) []byte {
 	cfg := &config.AppConfig{RandomSeed: 42, InsertBatchSize: 3, ExistingRecordHitRate: 50}
 	datagen.ConfigureSeed(cfg.RandomSeed)
 	t.Cleanup(func() { datagen.ConfigureSeed(0) })
-	InsertDocumentCache = nil
+	InsertDocumentCaches = nil
 	cols := goldenCollections()
 	qMap := map[string][]config.QueryDefinition{}
 	for _, q := range goldenQueries() {

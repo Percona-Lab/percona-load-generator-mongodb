@@ -107,7 +107,7 @@ test('invalid multi-target settings block the run on the Record & Replay tab', a
     assert.equal(formData(doc).get('workload_replay_targets'), '');
     assert.equal(doc.querySelectorAll('.replay-target-label').length, 2);
     assert.ok(doc.querySelector('.replay-target-label').disabled);
-    assert.match(doc.getElementById('replayTargetsStatus').textContent, /not used while recording.*Replay a recording/);
+    assert.match(doc.getElementById('replayTargetsStatus').textContent, /not used while recording.*Replay recorded workload/);
     doc.getElementById('workloadDeterministic').checked = false;
     set('workloadRecordEnabled', 'false');
     set('workloadReplayEnabled', 'true');

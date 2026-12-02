@@ -347,6 +347,9 @@ func applyBaseDefaults(cfg *AppConfig) {
 	if cfg.CSVExportEnabled && cfg.CSVExportPath == "" {
 		cfg.CSVExportPath = "plgm_metrics_export.csv"
 	}
+	if cfg.StatusRefreshRateSec <= 0 {
+		cfg.StatusRefreshRateSec = 1
+	}
 
 	if cfg.InsightsSamplingRate <= 0 || cfg.InsightsSamplingRate > 1 {
 		cfg.InsightsSamplingRate = 0.10

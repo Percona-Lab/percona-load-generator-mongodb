@@ -53,7 +53,7 @@ The `query_analysis_demo` workload is built to show the [query and index analysi
 
 The Web UI saves reusable query and collection definition files so you do not need to upload them every time you start a workload.
 
-1. Start the UI with `./plgm --webui` and choose **Run a custom workload** (the library is also shown when replaying, or recording custom definitions).
+1. Start the UI with `./plgm --webui` and choose **Run custom workload** (the library is also shown when replaying, or recording custom definitions).
 2. The **Data & Query Definitions** section in **Basic settings** has two cards, **Collection Definitions** and **Query Definitions**. Each has a **Saved Definition Library** dropdown, which is the main way to choose what runs.
 3. To add your own file: open **Import a collection JSON file** (or **Import a query JSON file**), choose the file, and click **Save to Library**. PLGM validates it, stores it, and selects it for the run.
 4. To edit queries in the browser: open **Create or edit a query definition**. Change the JSON in the **Query JSON Editor**, set a **Query Definition Name** and **Description**, then click **Save to Library** to update the selected definition or **Save As New** to create a copy. **New** starts an empty definition; **Delete** removes one. Built-in defaults are read-only, so editing one and saving creates a new custom definition.
@@ -197,6 +197,9 @@ Each field may declare optional constraints so generated data stays realistic an
 | `arraySize` | `array`           | Fixed element count (otherwise randomized). |
 | `items`     | `array`           | Field definition for array elements. |
 | `fields`    | `object`          | Nested field definitions. |
+| `maxAgeSeconds` | `date`        | Dates at most this many seconds before now (otherwise within the last year). Useful under a TTL index. |
+
+Collections and queries also take optional fields that [oplog workloads](./oplog-workloads.md#the-generated-definitions) use: per-collection `documentsCount`, `weight`, and `operationMix`; per-query `weight`; and the `"<generated>"` value in updates and filters. Without them, a workload behaves as before.
 
 ```json
 {

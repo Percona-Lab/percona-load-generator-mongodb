@@ -31,7 +31,7 @@ const val = (doc, name) => doc.querySelector(`[name="${name}"]`).value;
 test('every task card has its own Use defaults button', async () => {
     const { doc, errors } = await page();
     const cards = doc.querySelectorAll('.mode-card');
-    assert.equal(cards.length, 5);
+    assert.equal(cards.length, 6);
     cards.forEach(card => {
         const btn = card.parentElement.querySelector('.mode-card-defaults');
         assert.ok(btn, card.dataset.mode);

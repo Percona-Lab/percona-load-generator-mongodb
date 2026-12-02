@@ -25,7 +25,7 @@ A **concurrency sweep** runs the same workload several times, once for each work
 
 ## Run a sweep
 
-1. Choose **Run a generic workload** or **Run a custom workload**, then open **Workload Control** in **Basic settings**.
+1. Choose **Run generic workload** or **Run custom workload**, then open **Workload Control** in **Basic settings**.
 2. Set **Duration** to the length of **each** run, for example `2m`. It is not the length of the whole sweep.
 3. Set **Load Profile** to **Sweep — one run per worker count**.
 4. In **Worker counts to test**, list 2 to 8 counts separated by commas, for example `4, 8, 16, 32`. Under the field, PLGM shows how many runs that is and about how long it takes in total.
