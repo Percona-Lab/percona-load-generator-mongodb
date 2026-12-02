@@ -19,7 +19,7 @@ make test-integration # integration tests (needs MongoDB; see below)
 make test-ui          # web UI DOM tests (needs Node.js 20+ and npm)
 ```
 
-`make check` is the recommended pre-commit gate. CI (`.github/workflows/ci.yml`) runs `make check`, `make test-race`, and `make test-ui` on pushes to `main` and on pull requests. A separate CI job runs `make test-integration` against a MongoDB 7.0 and an 8.0 service container with `PLGM_IT_REQUIRE_MONGO=true`. With that variable set, an unreachable server or missing privileges fails the tests instead of skipping them. The opt-in mongos test still skips unless `PLGM_IT_ENABLE_MONGOS_SHARD_TEST` is set.
+`make check` is the recommended pre-commit gate. CI (`.github/workflows/ci.yml`) runs `make check`, `make test-race`, and `make test-ui` on pushes to `main` and on pull requests. A separate CI job runs `make test-integration` against a MongoDB 7.0 and an 8.0 single-node replica set (`rs0` on port 30777, started with `docker run` because a service container cannot pass `--replSet`) with `PLGM_IT_REQUIRE_MONGO=true`, so the oplog workload test runs in CI. With that variable set, an unreachable server or missing privileges fails the tests instead of skipping them. The opt-in mongos test still skips unless `PLGM_IT_ENABLE_MONGOS_SHARD_TEST` is set.
 
 `internal/webui/acceptance_test.go` runs the principal query-efficiency scenarios from capture through selection, explain command, rating, advice, API, HTML report, and caching. It replays explain output recorded from MongoDB 8.0.4 (`testdata/explain_mongod_8.0.4.json`) through the live parser; client latencies are synthetic. `uitest/acceptance.test.mjs` renders the same data in the dashboard and checks the Download Summary.
 
@@ -194,7 +194,7 @@ after that pass can differ when one target is faster, so the comparison is
 not required to have zero differing operations. Every target uses the same database name, so B
 and C must be separate `mongod` instances; the test skips unless
 `PLGM_IT_MONGO_URI_B` and `PLGM_IT_MONGO_URI_C` are set (the CI job runs one
-service and skips it). It drops its `plgm_it_multi_target_*` database on all
+MongoDB and skips it). It drops its `plgm_it_multi_target_*` database on all
 three.
 
 ```bash

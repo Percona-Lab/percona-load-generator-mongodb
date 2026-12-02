@@ -34,31 +34,47 @@ jobs:
         run: make test-ui
 
   integration:
-    name: Integration Tests (MongoDB ${{ matrix.mongo }} standalone)
+    name: Integration Tests (MongoDB ${{ matrix.mongo }} replica set)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         mongo: ['7.0', '8.0']
-    services:
-      mongo:
-        image: mongo:${{ matrix.mongo }}
-        env:
-          # mongod 8.x exits on Linux 6.19+ runners while TCMalloc uses rseq
-          # (SERVER-121912); letting glibc keep rseq allows it to start.
-          GLIBC_TUNABLES: glibc.pthread.rseq=1
-        ports:
-          - 30777:27017
-        options: >-
-          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok'"
-          --health-interval 2s
-          --health-timeout 2s
-          --health-retries 30
     env:
-      PLGM_IT_MONGO_URI: mongodb://127.0.0.1:30777
+      # A single-node replica set: the oplog workload test reads the oplog
+      # and runs transactions, which a standalone does not have.
+      PLGM_IT_MONGO_URI: mongodb://127.0.0.1:30777/?replicaSet=rs0
       # Unreachable MongoDB fails the job instead of skipping the tests.
       PLGM_IT_REQUIRE_MONGO: 'true'
     steps:
+      # Started here rather than as a service container, which cannot pass
+      # --replSet to mongod. mongod listens on 30777 inside the container
+      # too, so the member address in the replica set config is reachable
+      # from the runner.
+      - name: Start MongoDB replica set
+        run: |
+          # mongod 8.x exits on Linux 6.19+ runners while TCMalloc uses rseq
+          # (SERVER-121912); letting glibc keep rseq allows it to start.
+          docker run -d --name mongo -p 30777:30777 \
+            -e GLIBC_TUNABLES=glibc.pthread.rseq=1 \
+            mongo:${{ matrix.mongo }} --replSet rs0 --port 30777 --bind_ip_all
+          for i in $(seq 1 60); do
+            docker exec mongo mongosh --port 30777 --quiet --eval 'db.runCommand({ ping: 1 }).ok' >/dev/null 2>&1 && break
+            sleep 1
+          done
+          docker exec mongo mongosh --port 30777 --quiet --eval \
+            'rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "127.0.0.1:30777" }] })'
+          for i in $(seq 1 60); do
+            if docker exec mongo mongosh --port 30777 --quiet --eval 'db.hello().isWritablePrimary' | grep -q true; then
+              echo "replica set rs0 is ready"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "replica set rs0 did not elect a primary"
+          docker logs mongo | tail -50
+          exit 1
+
       - name: Checkout code
         uses: actions/checkout@v7
 
