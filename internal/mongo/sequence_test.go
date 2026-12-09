@@ -2,6 +2,7 @@ package mongo
 
 import (
 	"context"
+	"math"
 	"math/rand"
 	"sync"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/accesspattern"
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/config"
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 func sequenceCollection() config.CollectionDefinition {
@@ -373,5 +375,110 @@ func TestWithSequenceIndex(t *testing.T) {
 	plain.Sequence = nil
 	if got := withSequenceIndex(plain); len(got) != 0 {
 		t.Fatalf("indexes without a sequence = %+v", got)
+	}
+}
+
+// Issue #6 acceptance: keys spread over 3 years, a 30-day window with 95%
+// (or 80%) of the traffic and uniform history gives about 5% (20%) of picks
+// older than 30 days and 5% × 67% older than 365 days.
+func TestKeySequencePickRecentWindowShares(t *testing.T) {
+	const n, draws = 4_000_000, 200_000
+	now := time.Now()
+	window := 94608000 * time.Second
+	for _, tc := range []struct {
+		traffic              float64
+		over30, over365, tol float64
+	}{{95, 0.05, 0.05 * 2 / 3, 0.006}, {80, 0.20, 0.20 * 2 / 3, 0.01}, {99, 0.01, 0.01 * 2 / 3, 0.003}} {
+		seq := newKeySequence(config.SequenceConfig{Field: "k", DateField: "d"}, 1, n)
+		seq.ages = &keyAgeModel{lo: 1, hi: n, loDate: now.Add(-window), hiDate: now}
+		var over30, over365 int
+		seq.onAge = func(a time.Duration) {
+			if a > 30*24*time.Hour {
+				over30++
+			}
+			if a > 365*24*time.Hour {
+				over365++
+			}
+		}
+		sel, err := accesspattern.Compile(accesspattern.Config{Kind: "recent", RecentWindow: "30d", RecentTrafficPercent: tc.traffic})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rng := rand.New(rand.NewSource(5))
+		for i := 0; i < draws; i++ {
+			seq.pick(sel, rng)
+		}
+		s30, s365 := float64(over30)/draws, float64(over365)/draws
+		if math.Abs(s30-tc.over30) > tc.tol || math.Abs(s365-tc.over365) > tc.tol {
+			t.Fatalf("recent %g%%: older than 30 days %.4f (want %.4f), older than 365 days %.4f (want %.4f)", tc.traffic, s30, tc.over30, s365, tc.over365)
+		}
+	}
+}
+
+func TestKeyAgeModelRecentKeys(t *testing.T) {
+	now := time.Now()
+	m := &keyAgeModel{lo: 1, hi: 1001, loDate: now.Add(-1000 * time.Hour), hiDate: now.Add(-100 * time.Hour)}
+	cases := []struct {
+		hi     int64
+		window time.Duration
+		want   int
+	}{
+		{1001, 2000 * time.Hour, 1001}, // the whole range
+		{1001, 550 * time.Hour, 501},   // keys 501..1001 (dated 550..100 h ago)
+		{1001, 50 * time.Hour, 1},      // nothing that recent: the newest key
+		{1101, 50 * time.Hour, 100},    // keys inserted during the run are recent
+	}
+	for _, c := range cases {
+		if got := m.recentKeys(1, c.hi, now, c.window); got != c.want {
+			t.Fatalf("recentKeys(hi %d, %v) = %d, want %d", c.hi, c.window, got, c.want)
+		}
+	}
+}
+
+// Without dates a duration window cannot be placed: picks stay in range
+// and are uniform.
+func TestKeySequenceRecentWindowWithoutDates(t *testing.T) {
+	seq := newKeySequence(config.SequenceConfig{Field: "k"}, 1, 1000)
+	sel, _ := accesspattern.Compile(accesspattern.Config{Kind: "recent", RecentWindow: "30d"})
+	rng := rand.New(rand.NewSource(1))
+	oldHalf := 0
+	for i := 0; i < 20000; i++ {
+		k, ok := seq.pick(sel, rng)
+		if !ok || k < 1 || k > 1000 {
+			t.Fatalf("pick = %d, %v", k, ok)
+		}
+		if k <= 500 {
+			oldHalf++
+		}
+	}
+	if oldHalf < 9000 || oldHalf > 11000 {
+		t.Fatalf("oldest half got %d of 20000 picks, want about half", oldHalf)
+	}
+}
+
+// Seed batches are unordered so mongos sends one write per shard.
+func TestSeedInsertOptionsUnordered(t *testing.T) {
+	var got options.InsertManyOptions
+	for _, set := range seedInsertOptions().Opts {
+		if err := set(&got); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got.Ordered == nil || *got.Ordered {
+		t.Fatalf("seed inserts ordered = %v, want false", got.Ordered)
+	}
+}
+
+// Index setup builds the declared indexes that do not exist yet, whatever
+// the collection's sharding or size: a fresh hashed-sharded collection is
+// split into several chunks while empty and still needs its indexes.
+func TestMissingIndexNames(t *testing.T) {
+	col := config.CollectionDefinition{Sequence: &config.SequenceConfig{Field: "seq"}}
+	idx := withSequenceIndex(col)
+	if got := missingIndexNames(idx, map[string]bool{"_id_": true, "seq_hashed": true}); len(got) != 1 || got[0] != "seq_1" {
+		t.Fatalf("missing on a fresh hashed collection = %v, want [seq_1]", got)
+	}
+	if got := missingIndexNames(idx, map[string]bool{"_id_": true, "seq_1": true}); len(got) != 0 {
+		t.Fatalf("missing with seq_1 present = %v, want none", got)
 	}
 }

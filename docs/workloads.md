@@ -231,12 +231,14 @@ keeps recent documents on fast storage), give the collection a `sequence`:
 ```
 
 - **Keys grow with insertion.** Seeding writes `seq` 1..N (it continues after the highest key already there). Run-time inserts take N+1, N+2, ..., one counter shared by all workers. At run start PLGM reads the lowest and highest key, so a run in a later process continues where the data ends. These reads sort on the key, so PLGM creates an ascending index on it unless a declared index already starts with it. If the range cannot be read (for example a timeout, or a key that is not a positive integer), the run stops with an error instead of starting over at key 1.
-- **Every key can be targeted.** A `"<int>"`, `"<long>"`, or `"<generated>"` placeholder on the key field (also under an operator, as in `{"seq": {"$gte": "<int>"}}`) picks a key between the lowest key and the highest acknowledged key, by the [access pattern](./load-modeling.md#access-pattern-skew). With `latest`, the newest key is the hottest. Without a find, update, or delete query for the collection, PLGM generates one on the key. Keys of deleted documents, or of inserts still in flight, miss like any other filter.
+- **Every key can be targeted.** A `"<int>"`, `"<long>"`, or `"<generated>"` placeholder on the key field (also under an operator, as in `{"seq": {"$gte": "<int>"}}`) picks a key between the lowest key and the highest acknowledged key, by the [access pattern](./load-modeling.md#access-pattern-skew). With `latest`, the newest key is the hottest; with `recent`, a set share of the picks lands in the last days (or keys) and the rest on the older ones. Without a find, update, or delete query for the collection, PLGM generates one on the key. Keys of deleted documents, or of inserts still in flight, miss like any other filter.
 - **The date follows the key** (`dateField`, optional). Seeded documents get dates spread evenly over `dateWindowSeconds` (default one year), ending at the wall-clock start of the seed: key 1 is the oldest and key N is "now". Run-time inserts get the wall-clock time. This also holds with `random_seed` set: only the dates are tied to the wall clock.
 - **Key-age report.** With a `dateField`, PLGM shows how many keys were picked and the share older than 30, 90, and 365 days: in the CLI summary (**KEY AGE**), on the dashboard (**Key age**, live), in the HTML report (**Access Pattern**), in **Completed Runs**, and in **Compare Runs** next to the settings that differ (which include a non-uniform access pattern). On a run against several servers, each of these shows one line per server. Ages come from the dates of the lowest and highest key at run start (interpolated, as seeding spreads them); keys inserted during the run count as new.
+
+  ![Key age card on the dashboard](../images/dashboard_key_age.png)
 - A sequence collection sends every insert and find individually (no optimized batches). It is not supported with deterministic traffic, and a recording replays the recorded keys.
 
-Example acceptance run: seed 100M documents over 3 years (`documents_count: 100000000`, `dateWindowSeconds: 94608000`), run 85% find, 10% update, 5% insert with `access_pattern.kind: latest`, and read the key-age shares; repeat with `uniform` as the control, where the shares follow the date spread (about 97%, 92%, and 67%).
+Example acceptance run: seed 100M documents over 3 years (`documents_count: 100000000`, `dateWindowSeconds: 94608000`), run 85% find, 10% update, 5% insert with `access_pattern.kind: latest`, and read the key-age shares; repeat with `uniform` as the control, where the shares follow the date spread (about 97%, 92%, and 67%). To set the share of historical traffic instead, use `kind: recent` with `recent_window: 30d` and `recent_traffic_percent: 95`: about 5% older than 30 days and 3.4% older than 365 days.
 
 ### Relative dates in queries
 
@@ -266,6 +268,7 @@ Collection definitions may declare `indexes` and a `shardConfig`. Keys are appli
 * Supported options: `name`, `unique`, `sparse`, `hidden`, `expireAfterSeconds`, `partialFilterExpression` (Extended JSON allowed). Any other option (for example `collation`) is rejected at load time with an explicit error instead of being silently ignored.
 * Loading fails for a field declared twice in one key, two indexes in one collection with the same key pattern, or two indexes that resolve to the same name. The same fields in a different order are distinct indexes and are allowed.
 * Without `name`, the index name is generated from the keys in order (`origin_1_destination_1_flight_date_-1`), so repeated runs send identical definitions and MongoDB leaves existing indexes alone. If an existing index has the same name or keys with different options, setup fails with the server's conflict error; it is not suppressed or replaced.
+* Every run sends the declared indexes, sharded or not, empty or populated: indexes that already exist are left alone and only missing ones are built. Building a missing index on a collection that already holds documents can take a while; PLGM logs it and waits.
 
 **Upgrading from earlier versions:** earlier releases decoded keys into an unordered map, so compound indexes could be created with a different field order on each run (for example both `origin_1_destination_1_flight_date_-1` and `destination_1_flight_date_-1_origin_1`), and shard keys were alphabetized. PLGM never drops indexes. During setup it logs a warning for each deployed index that has the same fields and directions as a configured index in a different order. To review them yourself, run `db.<collection>.getIndexes()` and compare against your definition; check `$indexStats` usage before dropping any with `db.<collection>.dropIndex("<name>")`. Existing configuration files need no changes unless they used options or key values listed above as unsupported.
 
@@ -310,6 +313,8 @@ Set `seed_concurrency` (or `PLGM_SEED_CONCURRENCY`, UI: **Seed Concurrency**) to
 calls concurrently during initialization. It defaults to `1`; omitted or non-positive
 YAML values fall back to `1`. Like `PLGM_SEED_BATCH_SIZE`, the environment override
 accepts only positive integers. Workload `concurrency` does not control seeding.
+
+Seed batches are unordered. On a sharded collection, mongos sends each batch to every shard as one write, in parallel, so seeding a collection with a hashed shard key is about as fast as seeding an unsharded one. A document that fails to insert still fails the seed.
 
 ```yaml
 skip_seed: false

@@ -366,7 +366,7 @@ func sanitizeTrendRun(r TrendRunContext) TrendRunContext {
 	s.ExplainVerbosity, s.ExplainEfficiencyMode, s.CaptureStatus = trendText(s.ExplainVerbosity, 32), trendText(s.ExplainEfficiencyMode, 64), trendText(s.CaptureStatus, 32)
 	w := &r.Workload
 	w.Duration, w.OperationMix = trendText(w.Duration, 32), trendText(w.OperationMix, trendMaxText)
-	w.LoadProfile, w.AccessPattern = trendText(w.LoadProfile, 32), trendText(w.AccessPattern, 32)
+	w.LoadProfile, w.AccessPattern = trendText(w.LoadProfile, 32), trendText(w.AccessPattern, 48)
 	if !trendHashPattern.MatchString(w.ReplayHeaderHash) {
 		w.ReplayHeaderHash = ""
 	}

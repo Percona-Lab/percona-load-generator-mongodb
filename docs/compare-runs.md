@@ -64,7 +64,9 @@ The picker lists the running workload first, then the stored runs, newest first.
 - **The x-axis is minutes since each run started**, with fractions of a minute for short runs (0.5 is 30 seconds). Every line starts at 0, whatever time of day it ran, so runs of the same length line up.
 - **Iterations sit side by side**, as on the other tabs. A **gap** in a line is a wait between iterations: nothing ran, so there is no value, not a line along zero.
 - Point at a chart to see the values of the lines near that moment.
-- **Settings that differ** appears under the legend when two or more stored runs are drawn, for example `workers: 8 vs 4 · duration: 30s vs 60s`. If it says the runs used the same settings, any difference in the lines comes from the servers or the environment.
+- **Settings that differ** appears under the legend when two or more stored runs are drawn, for example `workers: 8 vs 4 · duration: 30s vs 60s`. If it says the runs used the same settings, any difference in the lines comes from the servers or the environment. When the runs picked [sequence keys](./workloads.md#sequence-keys-recency-skewed-access-over-the-whole-collection), each run's key ages follow, so two [access patterns](./load-modeling.md#access-pattern-skew) can be compared by how much of the traffic reached old data:
+
+  ![Settings that differ: access pattern recent 80% in 30d vs recent 95% in 30d, then each run's key ages](../images/compare_runs_access_pattern.png)
 
 ## Compare while a run is going
 

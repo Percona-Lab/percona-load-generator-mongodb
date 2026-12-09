@@ -31,6 +31,30 @@ test('the Latest access pattern shows its theta and submits it', async () => {
     assert.deepEqual(errors, []);
 });
 
+test('the Recent window access pattern shows its fields and submits them', async () => {
+    const { w, doc, errors } = await page();
+    const sel = doc.getElementById('accessPatternKind');
+    assert.ok([...sel.options].some(o => o.value === 'recent'));
+    const group = doc.querySelector('.ap-group[data-ap="recent"]');
+    assert.equal(group.style.display, 'none');
+    sel.value = 'recent';
+    w.onAccessPatternKindChange();
+    assert.equal(group.style.display, 'block');
+    assert.equal(doc.querySelector('.ap-group[data-ap="latest"]').style.display, 'none');
+    let fd = new w.FormData(doc.getElementById('configForm'));
+    assert.equal(fd.get('access_pattern_kind'), 'recent');
+    assert.equal(fd.get('access_pattern_recent_window'), '30d');
+    assert.equal(fd.get('access_pattern_recent_traffic_percent'), '95');
+    assert.equal(fd.get('access_pattern_recent_kind'), 'uniform');
+    assert.equal(fd.get('access_pattern_history_kind'), 'uniform');
+    doc.querySelector('[name="access_pattern_recent_traffic_percent"]').value = '99';
+    doc.querySelector('[name="access_pattern_recent_kind"]').value = 'latest';
+    fd = new w.FormData(doc.getElementById('configForm'));
+    assert.equal(fd.get('access_pattern_recent_traffic_percent'), '99');
+    assert.equal(fd.get('access_pattern_recent_kind'), 'latest');
+    assert.deepEqual(errors, []);
+});
+
 test('the key age card shows the shares only when keys were picked', async () => {
     const { w, doc, errors } = await page();
     const card = doc.getElementById('keyAgeCard');

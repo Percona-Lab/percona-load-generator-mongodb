@@ -238,6 +238,15 @@ think_jitter_ms: 0
 #   access_pattern:
 #     kind: latest
 #     latest_theta: 0.99
+# Example recent (95% of operations reach the last 30 days, the rest spread
+# over the older records; a duration window needs a sequence dateField, or
+# give a key count "500000" or a percent "2.7%"):
+#   access_pattern:
+#     kind: recent
+#     recent_window: 30d
+#     recent_traffic_percent: 95
+#     recent_kind: uniform    # inside the window: uniform | latest
+#     history_kind: uniform   # older records: uniform | latest
 access_pattern:
   kind: uniform
 

@@ -129,6 +129,22 @@ access hides.
 - **Hotspot**: a small subset gets most traffic. Set **Hot Records (%)** and **Hot Traffic (%)**, for example 20% of records receiving 80% of traffic.
 - **Latest**: zipfian from the newest record, as YCSB's `requestdistribution=latest`. The most recently inserted record is the hottest, the hot set moves forward as inserts arrive, and a tail of traffic still reaches old records. Set **Theta (0–1)**; higher means more skew (default 0.99).
 
+  ![Access Pattern set to Latest, with Theta 0.99](../images/settings_access_pattern_latest.png)
+
+- **Recent window**: a fixed share of operations goes to a recent window measured from the newest record, and the rest to the older records. Set **Recent Window** (a duration such as `30d`, `2w`, `1y`, `12h`; a key count such as `500000`; or a percent of the records such as `2.7%`), **Recent Traffic (%)** (default 95), and how keys are picked **Inside the Window** and among **Older Records**: uniform (default) or latest (newest hottest, with **Theta for Latest**).
+
+  ![Access Pattern set to Recent window: 30d window, 95% recent traffic, uniform inside the window and among older records](../images/settings_access_pattern_recent.png)
+
+A duration window needs a collection [sequence](./workloads.md#sequence-keys-recency-skewed-access-over-the-whole-collection) with a `dateField`: PLGM finds the keys dated inside the window from the dates of the lowest and highest key (as the key-age report does), and the window moves forward with the clock and with run-time inserts. On a collection without one, PLGM logs a warning and picks its records uniformly; give the window as a key count or a percent there. With a 30-day window, **Key age** "older than 30 days" is the share that went to history, so 95% gives about 5%; with uniform history over 3 years, about 5% × 67% ≈ 3.4% is older than 365 days. Compare Runs shows the share and window (for example `recent 95% in 30d`) when two runs differ.
+
+A run on 400,000 orders spread over 3 years (85% find, 10% update, 5% insert) with the settings above. **Key age** on the dashboard shows 5.0% of the picked keys older than 30 days:
+
+![Key age card: 5.0% older than 30 days, 4.7% older than 90 days, 3.4% older than 365 days](../images/dashboard_key_age.png)
+
+The same workload at 80%, compared with the 95% run in **Compare Runs**. **Settings that differ** names both settings, followed by each run's key ages:
+
+![Compare Runs: access pattern recent 80% in 30d vs recent 95% in 30d, with 20.1% and 5.0% of keys older than 30 days](../images/compare_runs_access_pattern.png)
+
 Zipfian and hotspot make the *oldest* records hot. Without a collection
 `sequence`, every pattern picks from the record pool: the last
 `record_pool_max_size` inserted documents plus the bootstrap sample. To reach a
@@ -136,7 +152,7 @@ whole collection, give it a [sequence key](./workloads.md#sequence-keys-recency-
 
 ```yaml
 access_pattern:
-  kind: uniform          # uniform | zipfian | hotspot
+  kind: uniform          # uniform | zipfian | hotspot | latest | recent
   # zipfian:
   #   kind: zipfian
   #   zipfian_exponent: 1.5   # >= 1.0; higher = more skew
@@ -147,11 +163,20 @@ access_pattern:
   # latest:
   #   kind: latest
   #   latest_theta: 0.99         # (0, 1); higher = more skew
+  # recent:
+  #   kind: recent
+  #   recent_window: 30d         # duration (needs a sequence dateField), key count, or "2.7%"
+  #   recent_traffic_percent: 95 # (0, 100]; share of operations in the window
+  #   recent_kind: uniform       # inside the window: uniform | latest
+  #   history_kind: uniform      # older records: uniform | latest
+  #   latest_theta: 0.99         # used by a latest part
 ```
 
 Env overrides: `PLGM_ACCESS_PATTERN_KIND`, `PLGM_ACCESS_PATTERN_ZIPFIAN_EXPONENT`,
 `PLGM_ACCESS_PATTERN_HOTSPOT_PERCENT`, `PLGM_ACCESS_PATTERN_HOTSPOT_TRAFFIC_PERCENT`,
-`PLGM_ACCESS_PATTERN_LATEST_THETA`.
+`PLGM_ACCESS_PATTERN_LATEST_THETA`, `PLGM_ACCESS_PATTERN_RECENT_WINDOW`,
+`PLGM_ACCESS_PATTERN_RECENT_TRAFFIC_PERCENT`, `PLGM_ACCESS_PATTERN_RECENT_KIND`,
+`PLGM_ACCESS_PATTERN_HISTORY_KIND`.
 
 ## Latency Heatmap Over Time
 

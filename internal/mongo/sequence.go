@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"math"
 	"math/rand"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -33,6 +35,10 @@ type keySequence struct {
 	// collection has no dateField or its dates could not be read.
 	ages  *keyAgeModel
 	onAge func(time.Duration)
+	// noDates warns once when a duration recent window meets a sequence
+	// whose dates are unknown.
+	noDates sync.Once
+	ns      string
 }
 
 // newKeySequence starts a sequence whose existing keys are lo..hi (hi 0:
@@ -88,8 +94,21 @@ func (s *keySequence) pick(sel accesspattern.Selector, rng *rand.Rand) (int64, b
 		return 0, false
 	}
 	n := int(hi - s.lo + 1)
+	var now time.Time
+	if s.ages != nil {
+		now = time.Now()
+	}
 	var idx int
-	if sel != nil {
+	if rs, ok := sel.(accesspattern.RecentSelector); ok && rs.Window() > 0 {
+		if s.ages != nil {
+			idx = rs.IndexRecent(n, s.ages.recentKeys(s.lo, hi, now, rs.Window()), rng)
+		} else {
+			s.noDates.Do(func() {
+				log.Printf("[AccessPattern] %s: the recent window is a duration but the dates of the keys are unknown (no sequence dateField, or its dates could not be read); keys are picked uniformly", s.ns)
+			})
+			idx = rng.Intn(n)
+		}
+	} else if sel != nil {
 		idx = sel.Index(n, rng)
 	}
 	if sel == nil || idx < 0 || idx >= n {
@@ -97,9 +116,31 @@ func (s *keySequence) pick(sel accesspattern.Selector, rng *rand.Rand) (int64, b
 	}
 	k := s.lo + int64(idx)
 	if s.ages != nil && s.onAge != nil {
-		s.onAge(s.ages.age(k, time.Now()))
+		s.onAge(s.ages.age(k, now))
 	}
 	return k, true
+}
+
+// recentKeys is how many of the keys lo..hi are at most window old at now:
+// the keys from the first one dated after now-window. Keys above the
+// model's hi were inserted during the run and are recent. At least 1.
+func (m *keyAgeModel) recentKeys(lo, hi int64, now time.Time, window time.Duration) int {
+	n := int(hi - lo + 1)
+	cutoff := now.Add(-window)
+	first := m.hi + 1
+	switch {
+	case !cutoff.After(m.loDate):
+		first = lo
+	case cutoff.After(m.hiDate):
+	default:
+		span := m.hiDate.Sub(m.loDate)
+		frac := float64(cutoff.Sub(m.loDate)) / float64(span)
+		first = m.lo + int64(math.Ceil(frac*float64(m.hi-m.lo)))
+	}
+	if first < lo {
+		first = lo
+	}
+	return min(max(int(hi-first+1), 1), n)
 }
 
 // keyAgeModel maps a key to the age of its document: keys lo..hi existed at
@@ -233,6 +274,7 @@ func initKeySequences(ctx context.Context, db *mongo.Database, cols []config.Col
 			return fmt.Errorf("key range of %s: %w", ns, err)
 		}
 		seq := newKeySequence(*col.Sequence, lo, hi)
+		seq.ns = ns
 		if col.Sequence.DateField != "" && hi > 0 {
 			loDate, okLo := dateValue(loDoc[col.Sequence.DateField])
 			hiDate, okHi := dateValue(hiDoc[col.Sequence.DateField])
@@ -245,6 +287,21 @@ func initKeySequences(ctx context.Context, db *mongo.Database, cols []config.Col
 		log.Printf("[Sequence] %s: key %q, existing keys %d..%d; inserts continue at %d", ns, col.Sequence.Field, seq.lo, hi, hi+1)
 	}
 	return nil
+}
+
+// warnRecentWindowWithoutDates logs each collection whose records the
+// recent pattern's duration window cannot date (no sequence dateField):
+// those are picked uniformly.
+func warnRecentWindowWithoutDates(sel accesspattern.Selector, db *mongo.Database, cols []config.CollectionDefinition) {
+	rs, ok := sel.(accesspattern.RecentSelector)
+	if !ok || rs.Window() <= 0 {
+		return
+	}
+	for _, col := range cols {
+		if col.Sequence == nil || col.Sequence.DateField == "" {
+			log.Printf("[AccessPattern] %s has no sequence with a dateField: the recent window is a duration and cannot be dated there, so its finds, updates and deletes pick records uniformly (give the window as a key count or a percent instead)", collectionNamespace(db, col))
+		}
+	}
 }
 
 // keyRange is the lowest and highest key of the boundary documents (both nil

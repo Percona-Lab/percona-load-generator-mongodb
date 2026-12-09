@@ -5,6 +5,28 @@ For each new release, add a new `## vX.Y.Z` section at the top. The release work
 
 ---
 
+## v7.5.0 - Set the share of traffic to recent and historical data
+
+Choose how much of the traffic reaches recent data and how much reaches history ([#6](https://github.com/Percona-Lab/percona-load-generator-mongodb/issues/6), requested by [@zelmario](https://github.com/zelmario)).
+
+**New: `recent` access pattern**
+- `access_pattern.kind: recent` sends `recent_traffic_percent` (default 95) of finds, updates, and deletes to a window measured from the newest record, and the rest to the older records.
+- `recent_window` is a duration (`30d`, `2w`, `1y`, `12h`) on a collection `sequence` with a `dateField`, a key count (`500000`), or a percent of the records (`2.7%`). Default `30d`.
+- `recent_kind` and `history_kind` pick keys inside and outside the window: `uniform` (default) or `latest` (with `latest_theta`).
+- In the Web UI as **Recent window**, and as `PLGM_ACCESS_PATTERN_RECENT_WINDOW`, `PLGM_ACCESS_PATTERN_RECENT_TRAFFIC_PERCENT`, `PLGM_ACCESS_PATTERN_RECENT_KIND`, `PLGM_ACCESS_PATTERN_HISTORY_KIND`.
+- Completed Runs, Compare Runs, and trend baselines store the share and window (`recent 95% in 30d`), so two runs with different shares show the difference.
+
+**Improved: faster seeding of sharded collections**
+- Seed batches are now unordered. Through mongos, an ordered batch on a hashed shard key was split into hundreds of small sequential writes; an unordered batch goes to each shard as one write, in parallel. On a 2-shard lab cluster with a hashed key, seeding went from about 940 to about 45,000 documents per second (8 writers). A failed document still fails the seed.
+
+**Fixed: indexes on new hashed-sharded collections**
+- PLGM skipped index creation on any sharded collection with more than one chunk. A new collection with a hashed shard key is split into several chunks while still empty, so its declared indexes (and a sequence collection's key index) were never created, and a sequence run timed out reading the key range. PLGM now always sends the declared indexes: existing ones are left alone and only missing ones are built (logged when the collection already holds documents, with no 30 s timeout).
+
+**Notes**
+- A duration window needs dates: on a collection without a sequence `dateField`, PLGM logs a warning and picks its records uniformly.
+
+---
+
 ## v7.4.0 - Recency-skewed access over the whole collection
 
 Benchmark workloads where the newest data gets most of the traffic, such as a tiering proxy that keeps recent documents on fast storage ([#5](https://github.com/Percona-Lab/percona-load-generator-mongodb/issues/5), requested by [@zelmario](https://github.com/zelmario)).

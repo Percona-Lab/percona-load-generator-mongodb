@@ -10,6 +10,7 @@ import (
 
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/accesspattern"
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/loadprofile"
+	"gopkg.in/yaml.v2"
 )
 
 func TestValidateLoadProfile(t *testing.T) {
@@ -574,5 +575,36 @@ func TestSeedConcurrencyConfig(t *testing.T) {
 				t.Fatalf("seed/workload concurrency = %d/%d, want %d/32", cfg.SeedConcurrency, cfg.Concurrency, tc.want)
 			}
 		})
+	}
+}
+
+func TestRecentAccessPatternEnvAndYAML(t *testing.T) {
+	t.Setenv("PLGM_ACCESS_PATTERN_KIND", "recent")
+	t.Setenv("PLGM_ACCESS_PATTERN_RECENT_WINDOW", "2.7%")
+	t.Setenv("PLGM_ACCESS_PATTERN_RECENT_TRAFFIC_PERCENT", "99.5")
+	t.Setenv("PLGM_ACCESS_PATTERN_RECENT_KIND", "latest")
+	t.Setenv("PLGM_ACCESS_PATTERN_HISTORY_KIND", "uniform")
+	cfg, err := LoadAppConfig(filepath.Join(t.TempDir(), "missing.yaml"), false)
+	if err != nil {
+		t.Fatalf("LoadAppConfig() error = %v", err)
+	}
+	want := accesspattern.Config{Kind: "recent", RecentWindow: "2.7%", RecentTrafficPercent: 99.5, RecentKind: "latest", HistoryKind: "uniform"}
+	if cfg.AccessPattern != want {
+		t.Fatalf("access pattern = %+v, want %+v", cfg.AccessPattern, want)
+	}
+
+	// A key-count window written as a YAML integer reads as a string.
+	var y struct {
+		AccessPattern accesspattern.Config `yaml:"access_pattern"`
+	}
+	if err := yaml.Unmarshal([]byte("access_pattern:\n  kind: recent\n  recent_window: 500000\n  recent_traffic_percent: 95\n"), &y); err != nil {
+		t.Fatal(err)
+	}
+	if y.AccessPattern.RecentWindow != "500000" || y.AccessPattern.RecentTrafficPercent != 95 {
+		t.Fatalf("yaml access pattern = %+v", y.AccessPattern)
+	}
+	bad := &AppConfig{AccessPattern: accesspattern.Config{Kind: "recent", RecentWindow: "soon"}}
+	if err := ValidateAccessPattern(bad); err == nil {
+		t.Fatalf("an invalid recent window passed validation")
 	}
 }

@@ -171,3 +171,18 @@ test('a stored run opens on the Compare Runs tab from Completed Runs', async () 
     assert.equal(lines(p.w).length, 3, 'with the newest other run');
     assert.deepEqual(p.errors, []);
 });
+
+test('Compare Runs names the recent share and window that differ, then the key ages', async () => {
+    const ages = (picked, a, b, c) => ({ picked, older: [{ days: 30, count: 0, share: a }, { days: 90, count: 0, share: b }, { days: 365, count: 0, share: c }] });
+    const runs = [summary('r80', 'Run 80', '2026-12-09T17:03:00Z', ['db1:27017']), summary('r95', 'Run 95', '2026-12-09T17:02:00Z', ['db1:27017'])];
+    const snaps = {
+        r80: { ...stored('r80', 'Run 80', ['db1:27017'], 1000, { access_pattern: 'recent 80% in 30d' }), key_ages: ages(100, 0.201, 0.189, 0.138) },
+        r95: { ...stored('r95', 'Run 95', ['db1:27017'], 1000, { access_pattern: 'recent 95% in 30d' }), key_ages: ages(100, 0.05, 0.047, 0.034) },
+    };
+    const { w, doc, errors } = await page(runs, snaps);
+    w.showDashTab('compare');
+    await settle();
+    assert.equal(doc.getElementById('cmpDiff').textContent,
+        'Settings that differ: access pattern: recent 80% in 30d vs recent 95% in 30d. Key age: Run 80: 20.1% older than 30 days · 18.9% older than 90 days · 13.8% older than 365 days; Run 95: 5.0% older than 30 days · 4.7% older than 90 days · 3.4% older than 365 days.');
+    assert.deepEqual(errors, []);
+});

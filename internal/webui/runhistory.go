@@ -598,7 +598,7 @@ func redactRunConfig(cfg *config.AppConfig, mode string) map[string]any {
 	out["sharding_mode"] = cfg.ShardingMode
 	// Only a skewed pattern is stored, so default runs store what they did.
 	if k := cfg.AccessPattern.NormalizedKind(); k != accesspattern.KindUniform {
-		out["access_pattern"] = string(k)
+		out["access_pattern"] = cfg.AccessPattern.Label()
 	}
 	if n := len(cfg.WorkloadReplayTargets); n > 0 {
 		labels := make([]string, 0, n)

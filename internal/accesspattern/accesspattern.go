@@ -13,7 +13,9 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Kind enumerates the supported access distributions.
@@ -30,6 +32,10 @@ const (
 	// highest index (the most recently inserted record or key) is the hottest
 	// and the hot set moves forward as new records arrive.
 	KindLatest Kind = "latest"
+	// KindRecent sends a fixed share of traffic to a recent window, measured
+	// from the newest record (a duration, a key count or a percent of the
+	// records), and the rest to the older records.
+	KindRecent Kind = "recent"
 )
 
 const (
@@ -38,6 +44,10 @@ const (
 	defaultHotspotTrafficShare = 80
 	// defaultLatestTheta is YCSB's zipfian constant.
 	defaultLatestTheta = 0.99
+	// defaultRecentWindow and defaultRecentTraffic: 95% of the operations
+	// reach the last 30 days.
+	defaultRecentWindow  = "30d"
+	defaultRecentTraffic = 95
 )
 
 // Config is the user-facing, serializable access-pattern description embedded in
@@ -59,6 +69,19 @@ type Config struct {
 	// (0, 1); higher concentrates more traffic on the newest records.
 	// 0 means YCSB's 0.99.
 	LatestTheta float64 `yaml:"latest_theta,omitempty" json:"latest_theta,omitempty"`
+
+	// RecentWindow is the recent window of the recent pattern, measured from
+	// the newest record: a duration ("30d", "2w", "1y", "12h"), which needs a
+	// collection sequence with a dateField, a key count ("500000"), or a
+	// percent of the records ("2.7%"). Empty means "30d".
+	RecentWindow string `yaml:"recent_window,omitempty" json:"recent_window,omitempty"`
+	// RecentTrafficPercent is the share of operations that go to the recent
+	// window, in (0, 100]. 0 means 95.
+	RecentTrafficPercent float64 `yaml:"recent_traffic_percent,omitempty" json:"recent_traffic_percent,omitempty"`
+	// RecentKind is how keys are picked inside the window and HistoryKind
+	// outside it: uniform (default) or latest (newest hottest, LatestTheta).
+	RecentKind  string `yaml:"recent_kind,omitempty" json:"recent_kind,omitempty"`
+	HistoryKind string `yaml:"history_kind,omitempty" json:"history_kind,omitempty"`
 }
 
 // NormalizedKind returns the lower-cased kind, defaulting to uniform.
@@ -121,8 +144,10 @@ func Compile(cfg Config) (Selector, error) {
 			return nil, fmt.Errorf("latest access pattern requires latest_theta in (0, 1), got %g", theta)
 		}
 		return newLatestSelector(theta), nil
+	case KindRecent:
+		return compileRecent(cfg)
 	default:
-		return nil, fmt.Errorf("unknown access pattern kind %q (expected one of uniform, zipfian, hotspot, latest)", cfg.Kind)
+		return nil, fmt.Errorf("unknown access pattern kind %q (expected one of uniform, zipfian, hotspot, latest, recent)", cfg.Kind)
 	}
 }
 
@@ -198,6 +223,205 @@ func (h hotspotSelector) Index(n int, rng *rand.Rand) int {
 func (h hotspotSelector) Kind() Kind { return KindHotspot }
 func (h hotspotSelector) Summary() string {
 	return fmt.Sprintf("hotspot (%d%% of records take %d%% of traffic)", h.hotPercent, h.trafficPercent)
+}
+
+// Label is a short description of the pattern for run history and Compare
+// Runs: the kind, and for recent the share and window ("recent 95% in 30d").
+func (c Config) Label() string {
+	k := c.NormalizedKind()
+	if k != KindRecent {
+		return string(k)
+	}
+	sel, err := compileRecent(c)
+	if err != nil {
+		return string(k)
+	}
+	out := fmt.Sprintf("recent %s%% in %s", formatPercent(sel.traffic*100), sel.windowText)
+	if sel.recent != KindUniform || sel.history != KindUniform {
+		out += fmt.Sprintf(" (%s/%s)", sel.recent, sel.history)
+	}
+	return out
+}
+
+// RecentSelector is a selector whose recent window may be a duration. A
+// caller that knows the dates of its records (a collection sequence with a
+// dateField) counts the records inside Window and calls IndexRecent; Index
+// picks uniformly when the window is a duration, since the pool has no dates.
+type RecentSelector interface {
+	Selector
+	// Window is the recent window as a duration, 0 when it is a key count
+	// or a percent.
+	Window() time.Duration
+	// IndexRecent returns an index in [0, n) whose newest recentN indices
+	// form the recent window.
+	IndexRecent(n, recentN int, rng *rand.Rand) int
+}
+
+type recentSelector struct {
+	window     time.Duration // duration window; 0 for keys or percent
+	keys       int           // key-count window
+	percent    float64       // percent-of-records window
+	windowText string
+	traffic    float64 // share of operations in the window, (0, 1]
+	recent     Kind    // uniform or latest
+	history    Kind
+	latest     latestSelector
+}
+
+func compileRecent(cfg Config) (recentSelector, error) {
+	r := recentSelector{recent: KindUniform, history: KindUniform}
+	w := strings.TrimSpace(cfg.RecentWindow)
+	if w == "" {
+		w = defaultRecentWindow
+	}
+	r.windowText = w
+	switch {
+	case strings.HasSuffix(w, "%"):
+		p, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(w, "%")), 64)
+		if err != nil || !(p > 0 && p < 100) {
+			return r, fmt.Errorf("recent access pattern: recent_window %q must be a percent in (0, 100)", w)
+		}
+		r.percent = p
+	case isDigits(w):
+		n, err := strconv.Atoi(w)
+		if err != nil || n < 1 {
+			return r, fmt.Errorf("recent access pattern: recent_window %q must be a key count of at least 1", w)
+		}
+		r.keys = n
+	default:
+		d, ok := ParseWindowDuration(w)
+		if !ok || d <= 0 {
+			return r, fmt.Errorf("recent access pattern: recent_window %q must be a duration (30d, 2w, 1y, 12h), a key count (500000) or a percent (2.7%%)", w)
+		}
+		r.window = d
+	}
+	t := cfg.RecentTrafficPercent
+	if t == 0 {
+		t = defaultRecentTraffic
+	}
+	if !(t > 0 && t <= 100) {
+		return r, fmt.Errorf("recent access pattern requires recent_traffic_percent in (0, 100], got %g", t)
+	}
+	r.traffic = t / 100
+	var err error
+	if r.recent, err = recentSubKind("recent_kind", cfg.RecentKind); err != nil {
+		return r, err
+	}
+	if r.history, err = recentSubKind("history_kind", cfg.HistoryKind); err != nil {
+		return r, err
+	}
+	theta := cfg.LatestTheta
+	if theta == 0 {
+		theta = defaultLatestTheta
+	}
+	if r.recent == KindLatest || r.history == KindLatest {
+		if !(theta > 0 && theta < 1) {
+			return r, fmt.Errorf("recent access pattern requires latest_theta in (0, 1), got %g", theta)
+		}
+		r.latest = newLatestSelector(theta)
+	}
+	return r, nil
+}
+
+func recentSubKind(name, v string) (Kind, error) {
+	switch k := Kind(strings.ToLower(strings.TrimSpace(v))); k {
+	case "", KindUniform:
+		return KindUniform, nil
+	case KindLatest:
+		return KindLatest, nil
+	default:
+		return "", fmt.Errorf("recent access pattern: %s %q must be uniform or latest", name, v)
+	}
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// ParseWindowDuration parses a number of d (days), w (weeks) or y (365
+// days), or a Go duration such as "12h".
+func ParseWindowDuration(s string) (time.Duration, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, false
+	}
+	unit := map[byte]time.Duration{'d': 24 * time.Hour, 'w': 7 * 24 * time.Hour, 'y': 365 * 24 * time.Hour}[s[len(s)-1]]
+	if unit > 0 {
+		n, err := strconv.ParseFloat(s[:len(s)-1], 64)
+		if err != nil || n < 0 || math.IsInf(n, 0) || math.IsNaN(n) {
+			return 0, false
+		}
+		return time.Duration(n * float64(unit)), true
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d < 0 {
+		return 0, false
+	}
+	return d, true
+}
+
+func formatPercent(p float64) string {
+	return strconv.FormatFloat(p, 'f', -1, 64)
+}
+
+func (r recentSelector) Window() time.Duration { return r.window }
+
+// recentKeys is the window size in records for a pool of n, or -1 when
+// the window is a duration.
+func (r recentSelector) recentKeys(n int) int {
+	switch {
+	case r.keys > 0:
+		return r.keys
+	case r.percent > 0:
+		return int(math.Ceil(float64(n) * r.percent / 100))
+	}
+	return -1
+}
+
+// Index picks within the key-count or percent window; with a duration
+// window (no dates known here) it picks uniformly.
+func (r recentSelector) Index(n int, rng *rand.Rand) int {
+	if n <= 1 || rng == nil {
+		return 0
+	}
+	m := r.recentKeys(n)
+	if m < 0 {
+		return rng.Intn(n)
+	}
+	return r.IndexRecent(n, m, rng)
+}
+
+func (r recentSelector) IndexRecent(n, recentN int, rng *rand.Rand) int {
+	if n <= 1 || rng == nil {
+		return 0
+	}
+	recentN = min(max(recentN, 1), n)
+	histN := n - recentN
+	if histN == 0 || r.traffic >= 1 || rng.Float64() < r.traffic {
+		return histN + r.pick(r.recent, recentN, rng)
+	}
+	return r.pick(r.history, histN, rng)
+}
+
+func (r recentSelector) pick(k Kind, n int, rng *rand.Rand) int {
+	if k == KindLatest {
+		return r.latest.Index(n, rng)
+	}
+	return rng.Intn(n)
+}
+
+func (r recentSelector) Kind() Kind { return KindRecent }
+func (r recentSelector) Summary() string {
+	return fmt.Sprintf("recent (%s%% of operations to the newest %s, %s inside; the rest %s over older records)",
+		formatPercent(r.traffic*100), r.windowText, r.recent, r.history)
 }
 
 // zetaExactTerms is how many terms of the generalized harmonic number are

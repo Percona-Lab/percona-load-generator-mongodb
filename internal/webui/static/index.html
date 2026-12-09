@@ -3459,7 +3459,18 @@
                                     <option value="zipfian">Zipfian (power-law skew)</option>
                                     <option value="hotspot">Hotspot (small subset gets most traffic)</option>
                                     <option value="latest">Latest (newest records get most traffic)</option>
+                                    <option value="recent">Recent window (set share of traffic to recent data)</option>
                                 </select>
+                            </div>
+                            <div class="ap-group" data-ap="recent" style="display:none;">
+                                <div class="settings-help">A fixed share of operations goes to the newest records; the rest goes to the older ones. A duration window (<code>30d</code>, <code>2w</code>, <code>1y</code>, <code>12h</code>) needs a collection <code>sequence</code> with a <code>dateField</code>; a key count (<code>500000</code>) or a percent of the records (<code>2.7%</code>) works on any collection.</div>
+                                <div class="grid-3">
+                                    <div class="form-group"><label>Recent Window</label><input class="f-xs" type="text" name="access_pattern_recent_window" value="30d"></div>
+                                    <div class="form-group"><label>Recent Traffic (%)</label><input class="f-xs" type="number" step="any" name="access_pattern_recent_traffic_percent" value="95" min="0.01" max="100"></div>
+                                    <div class="form-group"><label>Theta for Latest (0&ndash;1)</label><input class="f-xs" type="number" step="0.01" name="access_pattern_recent_latest_theta" value="0.99" min="0.01" max="0.99"></div>
+                                    <div class="form-group"><label>Inside the Window</label><select name="access_pattern_recent_kind"><option value="uniform">Uniform</option><option value="latest">Latest</option></select></div>
+                                    <div class="form-group"><label>Older Records</label><select name="access_pattern_history_kind"><option value="uniform">Uniform</option><option value="latest">Latest</option></select></div>
+                                </div>
                             </div>
                             <div class="ap-group" data-ap="latest" style="display:none;">
                                 <div class="settings-help">Zipfian from the newest record (YCSB "latest"). On a collection with a <code>sequence</code> key it covers every key, not only the record pool.</div>
@@ -7872,7 +7883,7 @@
                 if (per.length) return per.map(s => `${c.label} (${s.label}): ${keyAgeShares(s.key_ages)}`);
                 return snap.key_ages && snap.key_ages.picked ? [`${c.label}: ${keyAgeShares(snap.key_ages)}`] : [];
             });
-            return ages.length ? `${text} Key age: ${ages.join('; ')}.` : text;
+            return ages.length ? `${text}${text.endsWith('.') ? '' : '.'} Key age: ${ages.join('; ')}.` : text;
         }
 
         // Sweep results: one row per worker count of each stored sweep, so the

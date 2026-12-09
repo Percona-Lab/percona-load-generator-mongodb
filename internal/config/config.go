@@ -745,6 +745,20 @@ func applyEnvOverrides(cfg *AppConfig) map[string]bool {
 			cfg.AccessPattern.LatestTheta = f
 		}
 	}
+	if v := os.Getenv("PLGM_ACCESS_PATTERN_RECENT_WINDOW"); v != "" {
+		cfg.AccessPattern.RecentWindow = v
+	}
+	if v := os.Getenv("PLGM_ACCESS_PATTERN_RECENT_TRAFFIC_PERCENT"); v != "" {
+		if f, err := strconv.ParseFloat(v, 64); err == nil {
+			cfg.AccessPattern.RecentTrafficPercent = f
+		}
+	}
+	if v := os.Getenv("PLGM_ACCESS_PATTERN_RECENT_KIND"); v != "" {
+		cfg.AccessPattern.RecentKind = v
+	}
+	if v := os.Getenv("PLGM_ACCESS_PATTERN_HISTORY_KIND"); v != "" {
+		cfg.AccessPattern.HistoryKind = v
+	}
 	if v := os.Getenv("PLGM_ACCESS_PATTERN_HOTSPOT_PERCENT"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
 			cfg.AccessPattern.HotspotPercent = n

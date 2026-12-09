@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/accesspattern"
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/config"
 )
 
@@ -471,7 +472,7 @@ func TrendWorkloadFromConfig(cfg *config.AppConfig) TrendWorkload {
 	return TrendWorkload{
 		Concurrency: cfg.Concurrency, Duration: trendText(cfg.Duration, 32), Iterations: cfg.Iterations,
 		DocumentsCount: cfg.DocumentsCount, OperationMix: mix,
-		LoadProfile: trendText(cfg.LoadProfile.Kind, 32), AccessPattern: trendText(cfg.AccessPattern.Kind, 32),
+		LoadProfile: trendText(cfg.LoadProfile.Kind, 32), AccessPattern: trendText(accessPatternLabel(cfg.AccessPattern), 48),
 		ThinkTimeMs: cfg.ThinkTimeMs,
 	}
 }
@@ -1699,4 +1700,13 @@ func signedInt(v int) string {
 		return fmt.Sprintf("+%d", v)
 	}
 	return fmt.Sprint(v)
+}
+
+// accessPatternLabel is the configured kind as written, or for the recent
+// pattern its share and window, so Compare Runs shows them when they differ.
+func accessPatternLabel(c accesspattern.Config) string {
+	if c.NormalizedKind() == accesspattern.KindRecent {
+		return c.Label()
+	}
+	return c.Kind
 }

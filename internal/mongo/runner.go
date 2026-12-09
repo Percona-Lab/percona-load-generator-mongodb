@@ -1517,6 +1517,7 @@ func runContinuousWorkload(ctx context.Context, wCfg workloadConfig) error {
 			log.Printf("[AccessPattern] invalid configuration (%v); falling back to uniform access", err)
 		} else {
 			wCfg.recordPool.SetSelector(sel)
+			warnRecentWindowWithoutDates(sel, wCfg.database, wCfg.collections)
 			if wCfg.debug {
 				log.Printf("[AccessPattern] using %s", sel.Summary())
 			}

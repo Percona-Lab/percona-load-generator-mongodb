@@ -59,9 +59,18 @@ func InsertRandomDocuments(ctx context.Context, db *mongo.Database, col config.C
 		seqBase = k
 	}
 	return insertRandomDocumentsFrom(ctx, col, count, cfg, seqBase, func(ctx context.Context, batch []interface{}) error {
-		_, err := collection.InsertMany(ctx, batch)
+		_, err := collection.InsertMany(ctx, batch, seedInsertOptions())
 		return err
 	})
+}
+
+// seedInsertOptions makes seed batches unordered: seeded documents do not
+// depend on each other, and through mongos an ordered batch on a hashed (or
+// otherwise scattered) shard key is split into many small sequential writes,
+// while an unordered one goes to each shard as one write, in parallel. Any
+// failed document still fails the seed.
+func seedInsertOptions() *options.InsertManyOptionsBuilder {
+	return options.InsertMany().SetOrdered(false)
 }
 
 // insertRandomDocuments keeps generation serial and dispatches owned batches to
@@ -291,12 +300,6 @@ func CreateIndexesFromConfig(ctx context.Context, db *mongo.Database, cfg *confi
 			continue
 		}
 
-		isSharded, chunks, _ := checkShardingStatus(ctx, db, col.Name)
-		if isSharded && chunks > 1 {
-			logger.Info("Collection '%s' already set up. Skipping index creation.", col.Name)
-			continue
-		}
-
 		targetDB := db.Client().Database(col.DatabaseName)
 		collection := targetDB.Collection(col.Name)
 		models, err := buildIndexModels(col.Indexes)
@@ -304,18 +307,53 @@ func CreateIndexesFromConfig(ctx context.Context, db *mongo.Database, cfg *confi
 			return fmt.Errorf("index definitions for %s.%s: %w", col.DatabaseName, col.Name, err)
 		}
 
-		ctxCreate, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		opts := options.CreateIndexes()
-
-		if _, err := collection.Indexes().CreateMany(ctxCreate, models, opts); err != nil {
+		// createIndexes leaves an index that already exists with the same
+		// definition alone, so every declared index is sent, sharded or not,
+		// populated or not: only missing ones are built. Building one on a
+		// populated collection can take long, so there is no short timeout.
+		if missing := missingIndexNames(col.Indexes, existingIndexNames(ctx, collection)); len(missing) > 0 {
+			if n, err := collection.EstimatedDocumentCount(ctx); err == nil && n > 0 {
+				logger.Info("Building %d missing index(es) %v on '%s.%s' (about %d documents); this can take a while", len(missing), missing, col.DatabaseName, col.Name, n)
+			}
+		}
+		if _, err := collection.Indexes().CreateMany(ctx, models, options.CreateIndexes()); err != nil {
 			return fmt.Errorf("create indexes on %s.%s: %w", col.DatabaseName, col.Name, err)
 		}
 
 		logger.Info("Ensured %d indexes on '%s.%s'", len(models), col.DatabaseName, col.Name)
-		warnReorderedIndexes(ctxCreate, collection, col)
+		warnReorderedIndexes(ctx, collection, col)
 	}
 	return nil
+}
+
+// existingIndexNames lists the names of the indexes on collection (none
+// when the collection does not exist or cannot be listed).
+func existingIndexNames(ctx context.Context, collection *mongo.Collection) map[string]bool {
+	out := map[string]bool{}
+	cur, err := collection.Indexes().List(ctx)
+	if err != nil {
+		return out
+	}
+	var existing []existingIndex
+	if err := cur.All(ctx, &existing); err != nil {
+		return out
+	}
+	for _, e := range existing {
+		out[e.Name] = true
+	}
+	return out
+}
+
+// missingIndexNames are the declared indexes whose name is not among
+// existing, in declared order.
+func missingIndexNames(indexes []config.IndexDefinition, existing map[string]bool) []string {
+	var out []string
+	for _, idx := range indexes {
+		if name := idx.EffectiveName(); !existing[name] {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // buildIndexModels converts index definitions into createIndexes models with

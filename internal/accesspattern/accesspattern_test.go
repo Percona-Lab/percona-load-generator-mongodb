@@ -3,7 +3,9 @@ package accesspattern
 import (
 	"math"
 	"math/rand"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestCompileDefaultsToUniform(t *testing.T) {
@@ -216,6 +218,174 @@ func TestLatestZetaApproximation(t *testing.T) {
 		}
 		if got := l.zeta(n); math.Abs(got-exact) > 1e-9*exact {
 			t.Fatalf("zeta(%d) = %.12f, want %.12f", n, got, exact)
+		}
+	}
+}
+
+func TestRecentCompileAndValidation(t *testing.T) {
+	good := []Config{
+		{Kind: "recent"},
+		{Kind: "recent", RecentWindow: "30d", RecentTrafficPercent: 95, RecentKind: "latest", HistoryKind: "uniform"},
+		{Kind: "recent", RecentWindow: "500000"},
+		{Kind: "recent", RecentWindow: "2.7%", RecentTrafficPercent: 99.5},
+		{Kind: "recent", RecentWindow: "12h", RecentTrafficPercent: 100},
+	}
+	for _, c := range good {
+		if _, err := Compile(c); err != nil {
+			t.Fatalf("Compile(%+v) error = %v", c, err)
+		}
+	}
+	bad := []Config{
+		{Kind: "recent", RecentWindow: "0"},
+		{Kind: "recent", RecentWindow: "100%"},
+		{Kind: "recent", RecentWindow: "0%"},
+		{Kind: "recent", RecentWindow: "soon"},
+		{Kind: "recent", RecentWindow: "0d"},
+		{Kind: "recent", RecentTrafficPercent: 101},
+		{Kind: "recent", RecentTrafficPercent: -1},
+		{Kind: "recent", RecentKind: "zipfian"},
+		{Kind: "recent", HistoryKind: "hotspot"},
+		{Kind: "recent", HistoryKind: "latest", LatestTheta: 1.5},
+	}
+	for _, c := range bad {
+		if _, err := Compile(c); err == nil {
+			t.Fatalf("Compile(%+v) accepted an invalid config", c)
+		}
+	}
+}
+
+func TestRecentDurationWindow(t *testing.T) {
+	sel, _ := Compile(Config{Kind: "recent", RecentWindow: "30d"})
+	rs, ok := sel.(RecentSelector)
+	if !ok || rs.Window() != 30*24*time.Hour {
+		t.Fatalf("recent selector window = %v (ok %v), want 720h", rs.Window(), ok)
+	}
+	for _, w := range []string{"500000", "2.7%"} {
+		s, _ := Compile(Config{Kind: "recent", RecentWindow: w})
+		if s.(RecentSelector).Window() != 0 {
+			t.Fatalf("window %q reported as a duration", w)
+		}
+	}
+}
+
+// The configured share lands in the window and the rest in the history,
+// uniformly or newest-first as asked.
+func TestRecentShares(t *testing.T) {
+	const n, draws = 100_000, 200_000
+	for _, c := range []struct {
+		cfg     Config
+		recentN int // window size in indices
+	}{
+		{Config{Kind: "recent", RecentWindow: "1000", RecentTrafficPercent: 95}, 1000},
+		{Config{Kind: "recent", RecentWindow: "2.5%", RecentTrafficPercent: 80}, 2500},
+	} {
+		sel, err := Compile(c.cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rng := rand.New(rand.NewSource(11))
+		inWindow, oldestHalf := 0, 0
+		for i := 0; i < draws; i++ {
+			idx := sel.Index(n, rng)
+			if idx < 0 || idx >= n {
+				t.Fatalf("index %d out of range", idx)
+			}
+			if idx >= n-c.recentN {
+				inWindow++
+			}
+			if idx < (n-c.recentN)/2 {
+				oldestHalf++
+			}
+		}
+		want := c.cfg.RecentTrafficPercent / 100
+		if got := float64(inWindow) / draws; math.Abs(got-want) > 0.005 {
+			t.Fatalf("%+v: window share %.4f, want %.2f", c.cfg, got, want)
+		}
+		if got := float64(oldestHalf) / draws; math.Abs(got-(1-want)/2) > 0.005 {
+			t.Fatalf("%+v: oldest half of history share %.4f, want %.4f", c.cfg, got, (1-want)/2)
+		}
+	}
+	// Latest inside the window: the newest tenth of the window is hottest.
+	sel, _ := Compile(Config{Kind: "recent", RecentWindow: "1000", RecentTrafficPercent: 90, RecentKind: "latest", HistoryKind: "latest"})
+	rng := rand.New(rand.NewSource(2))
+	newest, histNewest, hist := 0, 0, 0
+	for i := 0; i < draws; i++ {
+		idx := sel.(RecentSelector).IndexRecent(n, 1000, rng)
+		switch {
+		case idx >= n-100:
+			newest++
+		case idx < n-1000:
+			hist++
+			if idx >= n-1000-(n-1000)/10 {
+				histNewest++
+			}
+		}
+	}
+	if float64(newest)/draws < 0.5 || hist == 0 || float64(histNewest)/float64(hist) < 0.5 {
+		t.Fatalf("latest/latest: newest tenth of window %d, history %d (newest tenth %d)", newest, hist, histNewest)
+	}
+}
+
+func TestRecentEdgeCases(t *testing.T) {
+	sel, _ := Compile(Config{Kind: "recent", RecentWindow: "5000"})
+	rng := rand.New(rand.NewSource(1))
+	if sel.Index(0, rng) != 0 || sel.Index(1, rng) != 0 || sel.Index(5, nil) != 0 {
+		t.Fatalf("edge cases must return 0")
+	}
+	// A window larger than the range covers it all; a window of 0 keeps the newest.
+	for i := 0; i < 1000; i++ {
+		if idx := sel.Index(10, rng); idx < 0 || idx >= 10 {
+			t.Fatalf("index %d out of [0,10)", idx)
+		}
+	}
+	full, _ := Compile(Config{Kind: "recent", RecentWindow: "1", RecentTrafficPercent: 100})
+	for i := 0; i < 100; i++ {
+		if idx := full.(RecentSelector).IndexRecent(50, 0, rng); idx != 49 {
+			t.Fatalf("100%% to a 1-key window picked %d, want 49", idx)
+		}
+	}
+	// A duration window without dates falls back to uniform over the pool.
+	dur, _ := Compile(Config{Kind: "recent", RecentWindow: "30d"})
+	low := 0
+	for i := 0; i < 10000; i++ {
+		if dur.Index(100, rng) < 50 {
+			low++
+		}
+	}
+	if low < 4500 || low > 5500 {
+		t.Fatalf("duration window without dates: %d of 10000 in the oldest half", low)
+	}
+}
+
+func TestRecentLabelAndSummary(t *testing.T) {
+	cases := map[string]Config{
+		"recent 95% in 30d":                  {Kind: "recent"},
+		"recent 99.5% in 2.7%":               {Kind: "recent", RecentWindow: "2.7%", RecentTrafficPercent: 99.5},
+		"recent 80% in 30d (latest/uniform)": {Kind: "recent", RecentWindow: "30d", RecentTrafficPercent: 80, RecentKind: "latest"},
+		"latest":                             {Kind: "latest"},
+		"uniform":                            {},
+	}
+	for want, c := range cases {
+		if got := c.Label(); got != want {
+			t.Fatalf("Label(%+v) = %q, want %q", c, got, want)
+		}
+	}
+	sel, _ := Compile(Config{Kind: "recent", RecentWindow: "30d", RecentTrafficPercent: 95})
+	if s := sel.Summary(); !strings.Contains(s, "95% of operations to the newest 30d") {
+		t.Fatalf("summary %q", s)
+	}
+}
+
+func TestParseWindowDuration(t *testing.T) {
+	cases := map[string]time.Duration{"30d": 720 * time.Hour, "2w": 336 * time.Hour, "1y": 8760 * time.Hour, "12h": 12 * time.Hour, "1.5d": 36 * time.Hour}
+	for in, want := range cases {
+		if got, ok := ParseWindowDuration(in); !ok || got != want {
+			t.Fatalf("ParseWindowDuration(%q) = %v, %v; want %v", in, got, ok, want)
+		}
+	}
+	for _, in := range []string{"", "d", "-3d", "abc", "-1h"} {
+		if _, ok := ParseWindowDuration(in); ok {
+			t.Fatalf("ParseWindowDuration(%q) accepted", in)
 		}
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/accesspattern"
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/config"
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/db"
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/definitions"
@@ -1653,5 +1654,33 @@ func TestHandleStartSeedConcurrency(t *testing.T) {
 				t.Fatal("seeding was not invoked")
 			}
 		})
+	}
+}
+
+func TestApplyAccessPatternFormRecent(t *testing.T) {
+	form := url.Values{
+		"access_pattern_kind":                   {"recent"},
+		"access_pattern_latest_theta":           {"0.5"},
+		"access_pattern_recent_window":          {" 30d "},
+		"access_pattern_recent_traffic_percent": {"99"},
+		"access_pattern_recent_kind":            {"latest"},
+		"access_pattern_history_kind":           {"uniform"},
+		"access_pattern_recent_latest_theta":    {"0.9"},
+	}
+	r := httptest.NewRequest(http.MethodPost, "/api/start", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	cfg := &config.AppConfig{}
+	applyAccessPatternForm(cfg, r)
+	want := accesspattern.Config{Kind: "recent", RecentWindow: "30d", RecentTrafficPercent: 99, RecentKind: "latest", HistoryKind: "uniform", LatestTheta: 0.9}
+	if cfg.AccessPattern != want {
+		t.Fatalf("access pattern = %+v, want %+v", cfg.AccessPattern, want)
+	}
+	// Other kinds ignore the recent fields.
+	form.Set("access_pattern_kind", "latest")
+	r = httptest.NewRequest(http.MethodPost, "/api/start", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	applyAccessPatternForm(cfg, r)
+	if cfg.AccessPattern.RecentWindow != "" || cfg.AccessPattern.LatestTheta != 0.5 {
+		t.Fatalf("latest form = %+v", cfg.AccessPattern)
 	}
 }

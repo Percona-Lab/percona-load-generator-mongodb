@@ -1800,6 +1800,15 @@ func applyAccessPatternForm(cfg *config.AppConfig, r *http.Request) {
 		HotspotTrafficPercent: parseInt(r.FormValue("access_pattern_hotspot_traffic_percent"), 0),
 		LatestTheta:           parseFloat(r.FormValue("access_pattern_latest_theta"), 0),
 	}
+	if cfg.AccessPattern.NormalizedKind() == accesspattern.KindRecent {
+		cfg.AccessPattern.RecentWindow = strings.TrimSpace(r.FormValue("access_pattern_recent_window"))
+		cfg.AccessPattern.RecentTrafficPercent = parseFloat(r.FormValue("access_pattern_recent_traffic_percent"), 0)
+		cfg.AccessPattern.RecentKind = strings.TrimSpace(r.FormValue("access_pattern_recent_kind"))
+		cfg.AccessPattern.HistoryKind = strings.TrimSpace(r.FormValue("access_pattern_history_kind"))
+		// The latest theta field belongs to the Latest group; recent uses
+		// its own (only when one of its parts is latest).
+		cfg.AccessPattern.LatestTheta = parseFloat(r.FormValue("access_pattern_recent_latest_theta"), 0)
+	}
 }
 
 func (s *WebServer) abortRun(reason string) {

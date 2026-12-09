@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/accesspattern"
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/config"
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/db"
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/report"
@@ -262,6 +263,11 @@ func TestStoredRunsKeepKeyAgesOnlyWhenKeysWerePicked(t *testing.T) {
 	if got := redactRunConfig(cfg, "standard")["access_pattern"]; got != "latest" {
 		t.Fatalf("access_pattern = %v, want latest", got)
 	}
+	cfg.AccessPattern = accesspattern.Config{Kind: "recent", RecentWindow: "30d", RecentTrafficPercent: 80}
+	if got := redactRunConfig(cfg, "standard")["access_pattern"]; got != "recent 80% in 30d" {
+		t.Fatalf("access_pattern = %v, want the recent share and window", got)
+	}
+	cfg.AccessPattern = accesspattern.Config{}
 
 	c := stats.NewCollector()
 	s := &WebServer{}
