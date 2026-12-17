@@ -31,7 +31,26 @@ func SummaryText(r *Report) string {
 			}
 		}
 	}
-	if len(r.DDLNotUsed) > 0 {
+	if d := r.DDL; d != nil {
+		fmt.Fprintf(&b, "Schema changes (DDL): %d written to the DDL file", d.Written)
+		if d.RefusedTotal > 0 {
+			fmt.Fprintf(&b, ", %d not written:\n", d.RefusedTotal)
+			for _, x := range d.Refused {
+				fmt.Fprintf(&b, "  - %s on %s: %s\n", x.Command, x.Namespace, x.Reason)
+			}
+			if more := d.RefusedTotal - len(d.Refused); more > 0 {
+				fmt.Fprintf(&b, "  - and %d more (see report.json)\n", more)
+			}
+		} else {
+			b.WriteString(".\n")
+		}
+		if d.NotKept > 0 {
+			fmt.Fprintf(&b, "Schema changes beyond the first %d were not kept: %d.\n", maxDDLEntries, d.NotKept)
+		}
+		for _, o := range d.OptionsNotKept {
+			fmt.Fprintf(&b, "DDL %s: not kept.\n", o)
+		}
+	} else if len(r.DDLNotUsed) > 0 {
 		fmt.Fprintf(&b, "Schema changes (DDL) not run: %s.\n", counts(r.DDLNotUsed))
 	}
 	if len(r.SkippedByReason) > 0 {

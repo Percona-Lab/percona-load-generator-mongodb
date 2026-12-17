@@ -27,13 +27,24 @@ Trends need the post-run query analysis. See [Query and Index Analysis](./query-
    - **Runs to keep**: how many unpinned runs to keep (default 5, up to 50).
    - **Age expiry (days)**: unpinned runs older than this are shown as outdated and not compared (default 30, `0` = never).
    - **Default comparison**: **Previous compatible run** (default) or **Newest pinned reference run**.
-   - **Run label**: a name for the runs you start with these settings, for example `7.0-baseline`. Leave empty to use `mongo-<server version>`.
    - **Store path**: leave empty for the default location, enter a file path to use another file, or `off` to turn history off.
    - **Store query values**: leave off unless you need to check whether two runs used the same values. See [Store query values](#store-query-values).
 3. Make sure **Query analysis > Post-Run Explain > Enable Post-Run Explain Sampling** is on (the default).
 4. Click **Launch Workload**. When the run finishes, it is added to the history.
 
 ![Trends & history: Trend History settings](../images/settings_trends.png)
+
+### Label your runs
+
+The label is how you find a run later in **Stored Runs**, **Compare Runs**, and the Trends picker.
+
+1. Before each run, type a label in **Run label**, next to **Launch Workload**. It is on every task and does not need **Advanced**.
+2. Read the line under the box. It says what the run is saved as, for example `This run is saved as "T1-cpu"`. For a **Sweep**, each level is saved as `<label> - <N> workers`.
+3. The label stays in the box for the next run. If the line turns red ("Same label as your last run"), change it before you launch a different test.
+4. Leave the box empty to use `mongo-<server version>` (`Sweep <date and time>` for a sweep).
+5. To fix the label of a finished run, use **Rename** in **Stored Runs**, below.
+
+**Runs to keep** defaults to 5. A sweep stores one run per level, so raise it before a long sweep, or the earliest levels are deleted.
 
 ### Manage stored runs
 

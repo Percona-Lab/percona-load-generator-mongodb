@@ -1,0 +1,26 @@
+[
+  {
+    "label": "build gate index",
+    "database": "airline",
+    "collection": "flights",
+    "operation": "createIndex",
+    "keys": { "gate": 1, "flight_date": -1 },
+    "name": "ddl_gate_date",
+    "revert": { "after": "2m" }
+  },
+  {
+    "label": "temporary collection",
+    "database": "airline",
+    "collection": "ddl_tmp_<seq>",
+    "operation": "createCollection",
+    "revert": { "after": "1m" }
+  },
+  {
+    "label": "swap flights",
+    "database": "airline",
+    "collection": "flights",
+    "operation": "renameCollection",
+    "to": "flights_ddl_<seq>",
+    "revert": { "after": "30s" }
+  }
+]

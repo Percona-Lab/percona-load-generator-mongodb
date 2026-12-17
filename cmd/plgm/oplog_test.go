@@ -187,3 +187,55 @@ func TestOplogImportSourceIndexes(t *testing.T) {
 		t.Fatalf("report lacks the source index: %s", b)
 	}
 }
+
+func TestOplogImportWritesDDL(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "workload")
+	code, out, errOut := runOplogCmd("import", "--namespaces", "shop.*", "--ddl", "--out", dir, oplogFixture)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	ddlPath := filepath.Join(dir, "ddl.json")
+	for _, want := range []string{"Schema changes (DDL): 6 written to the DDL file, 4 not written:", "  - drop on shop.tmp2: dropCollection only drops collections", "DDL oplog createIndex shop.orders total_partial_range: partialFilterExpression: not kept.", "are in the DDL file and run during the workload", ddlPath} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("import output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "Schema changes (DDL) not run") {
+		t.Fatalf("output still says the DDL is not run:\n%s", out)
+	}
+	if info, err := os.Stat(ddlPath); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("ddl.json: %v %v", info, err)
+	}
+
+	// settings.yaml runs the DDL file during the workload, each statement once.
+	cfg, err := config.LoadAppConfig(filepath.Join(dir, "settings.yaml"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := cfg.DDLWorkload
+	if !cfg.DDLEnabled() || d.DDLPath != ddlPath || d.Schedule != config.DDLScheduleCount || d.Count != 6 || d.Order != config.DDLOrderSequential || !d.CleanupEnabled() || d.RenameMode != config.DDLRenameCoord {
+		t.Fatalf("ddl_workload = %+v", d)
+	}
+	defs, err := config.LoadDDL(d.DDLPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cols, err := config.LoadCollections(cfg.CollectionsPath, cfg.DefaultWorkload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.ValidateDDLDefinitions(defs, cols.Collections); err != nil || len(defs) != 6 {
+		t.Fatalf("ddl.json (%d statements) does not validate: %v", len(defs), err)
+	}
+
+	// Importing again without --ddl removes the stale DDL file.
+	if code, _, errOut := runOplogCmd("import", "--namespaces", "shop.*", "--out", dir, oplogFixture); code != 0 {
+		t.Fatalf("re-import: exit %d %s", code, errOut)
+	}
+	if _, err := os.Stat(ddlPath); !os.IsNotExist(err) {
+		t.Fatalf("ddl.json left from the earlier import: %v", err)
+	}
+	if cfg, err := config.LoadAppConfig(filepath.Join(dir, "settings.yaml"), false); err != nil || cfg.DDLEnabled() {
+		t.Fatalf("settings without --ddl: ddl %v err %v", cfg.DDLWorkload, err)
+	}
+}

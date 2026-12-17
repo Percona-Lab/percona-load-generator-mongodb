@@ -1,0 +1,43 @@
+[
+  {
+    "label": "build nested city index",
+    "database": "shop",
+    "collection": "orders",
+    "operation": "createIndex",
+    "keys": { "customer.address.city": 1, "created_at": -1 },
+    "name": "ddl_city_created",
+    "revert": { "after": "2m" }
+  },
+  {
+    "label": "build multikey sku index",
+    "database": "shop",
+    "collection": "orders",
+    "operation": "createIndex",
+    "keys": { "items.sku": 1 },
+    "name": "ddl_items_sku",
+    "revert": { "after": "2m" }
+  },
+  {
+    "label": "create capped archive",
+    "database": "shop",
+    "collection": "ddl_archive_<seq>",
+    "operation": "createCollection",
+    "options": { "capped": true, "size": 1048576 },
+    "revert": { "after": "2m" }
+  },
+  {
+    "label": "add validator to archive",
+    "database": "shop",
+    "collection": "ddl_archive_<seq>",
+    "operation": "collMod",
+    "options": { "validator": { "order_uuid": { "$type": "string" } }, "validationAction": "warn" }
+  },
+  {
+    "label": "swap orders",
+    "database": "shop",
+    "collection": "orders",
+    "operation": "renameCollection",
+    "to": "orders_ddl_<seq>",
+    "revert": { "after": "30s" }
+  }
+]

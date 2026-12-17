@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,7 +71,7 @@ func seededIDs(t *testing.T, ctx context.Context, db *driverMongo.Database, col 
 // sent and every shape ran as often as in the recorded run.
 func TestWorkloadRecordReplayIntegration(t *testing.T) {
 	client := connectIntegrationMongoOrSkip(t)
-	defer client.Disconnect(context.Background())
+	t.Cleanup(func() { _ = client.Disconnect(context.Background()) }) // after the database drops registered below
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
@@ -150,3 +152,135 @@ func TestWorkloadRecordReplayIntegration(t *testing.T) {
 }
 
 func intPtr(v int) *int { return &v }
+
+// TestDDLRecordAndTimedReplayIntegration records a run with DDL (an index
+// build and renames of the workload collection), replays it in timed mode on
+// a fresh copy, and checks that the replay ran the same statements, followed
+// the renames without failed operations, and undid everything at the end. A
+// per_worker replay of the same file is refused before it starts.
+func TestDDLRecordAndTimedReplayIntegration(t *testing.T) {
+	client := connectIntegrationMongoOrSkip(t)
+	t.Cleanup(func() { _ = client.Disconnect(context.Background()) }) // after the database drops registered below
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+
+	dbName := fmt.Sprintf("plgm_it_ddl_replay_%d", time.Now().UnixNano())
+	t.Cleanup(func() { _ = client.Database(dbName).Drop(context.Background()) })
+	collections := []config.CollectionDefinition{{DatabaseName: dbName, Name: "users", Fields: map[string]config.CollectionField{
+		"age": {Type: "int", Min: intPtr(18), Max: intPtr(90)}, "name": {Type: "string", Provider: "first_name"},
+	}}}
+	queries := []config.QueryDefinition{
+		{Name: "by_age", Database: dbName, Collection: "users", Operation: "find", Filter: map[string]interface{}{"age": map[string]interface{}{"$gte": "<int>"}}},
+		{Name: "touch", Database: dbName, Collection: "users", Operation: "updateOne", Filter: map[string]interface{}{"age": "<int>"}, Update: map[string]interface{}{"$inc": map[string]interface{}{"age": 1}}},
+	}
+	defs, err := config.ParseDDLBytes([]byte(fmt.Sprintf(`[
+		{"label":"age index","database":%[1]q,"collection":"users","operation":"createIndex","keys":{"age":1},"name":"ddl_age","revert":{"after":"200ms"}},
+		{"label":"swap","database":%[1]q,"collection":"users","operation":"renameCollection","to":"users_ddl_<seq>","revert":{"after":"200ms"}}
+	]`, dbName)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "ddl.ndjson")
+	base := config.AppConfig{
+		Duration: "3s", StatusRefreshRateSec: 1, Concurrency: 3, RandomSeed: 7, DropCollections: true,
+		DocumentsCount: 300, SeedBatchSize: 50, SeedConcurrency: 1,
+		FindPercent: 50, UpdatePercent: 30, InsertPercent: 20,
+		FindBatchSize: 5, FindLimit: 5, InsertBatchSize: 5, InsertCacheSize: 50, RecordPoolBootstrapSample: 50, RecordPoolMaxSize: 1000,
+		ExistingRecordHitRate: 50,
+	}
+	base.WebUI.Enabled = true
+
+	recordCfg := base
+	recordCfg.WorkloadRecordEnabled, recordCfg.WorkloadRecordPath = true, path
+	recordCfg.DDLWorkload = &config.DDLWorkloadConfig{Enabled: true, DDLPath: "test", Interval: "400ms", StartAfter: "300ms", StopBefore: "600ms"}
+	config.ApplyDDLDefaults(&recordCfg)
+	config.NormalizeWorkloadRecordReplay(&recordCfg)
+	if err := config.ValidateDDLWorkload(&recordCfg); err != nil {
+		t.Fatal(err)
+	}
+	dbA := seedRecordReplayDB(t, ctx, client, collections, &recordCfg)
+	recorded := stats.NewCollector()
+	if err := RunWorkload(WithDDLWorkload(ctx, defs), dbA, collections, queries, &recordCfg, recorded); err != nil {
+		t.Fatalf("record run: %v", err)
+	}
+	info, err := workloadrec.Scan(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Header.Format != workloadrec.FormatVersionDDL || info.Header.DDL == nil || len(info.DDL) < 3 {
+		t.Fatalf("recording: format %q, ddl block %v, %d ddl lines", info.Header.Format, info.Header.DDL != nil, len(info.DDL))
+	}
+	recordedStatements := 0
+	for _, e := range recorded.DDLEvents() {
+		if e.Kind == stats.DDLKindStatement {
+			recordedStatements++
+		}
+	}
+	if recordedStatements != len(info.DDL) {
+		t.Fatalf("the run ran %d statements, the recording holds %d", recordedStatements, len(info.DDL))
+	}
+
+	perWorker := base
+	perWorker.WorkloadReplayEnabled, perWorker.WorkloadReplayPath = true, path
+	config.NormalizeWorkloadRecordReplay(&perWorker)
+	if _, err := CheckReplayDDL(&perWorker); err == nil || !strings.Contains(err.Error(), "timed") {
+		t.Fatalf("per_worker replay not refused: %v", err)
+	}
+
+	replayCfg := perWorker
+	replayCfg.WorkloadReplayMode = config.WorkloadReplayModeTimed
+	if _, err := CheckReplayDDL(&replayCfg); err != nil {
+		t.Fatal(err)
+	}
+	dbB := seedRecordReplayDB(t, ctx, client, collections, &replayCfg)
+	replayed := stats.NewCollector()
+	if err := RunWorkload(ctx, dbB, collections, queries, &replayCfg, replayed); err != nil {
+		t.Fatalf("replay run: %v", err)
+	}
+	rep := replayed.WorkloadReplay()
+	if rep == nil || rep.Status != workloadrec.StatusComplete || rep.OpsReplayed != info.Ops || rep.DDLStatements != len(info.DDL) {
+		t.Fatalf("replay = %+v (recording: %d ops, %d DDL)", rep, info.Ops, len(info.DDL))
+	}
+	if rep.OpsFailed != 0 {
+		t.Fatalf("%d replayed operations failed (renames must be followed)", rep.OpsFailed)
+	}
+	var labels []string
+	for _, e := range replayed.DDLEvents() {
+		if e.Kind == stats.DDLKindStatement {
+			labels = append(labels, e.Label)
+		}
+		if !e.OK && !e.Skipped {
+			t.Errorf("replayed DDL failed: %+v", e)
+		}
+		// Operations that missed a rename would write to the old name; a
+		// coordinated replay must never leave a stray collection to drop.
+		if e.Operation == "dropStray" {
+			t.Errorf("the replay wrote to an old collection name: %+v", e)
+		}
+	}
+	var want []string
+	for _, l := range info.DDL {
+		want = append(want, l.Label)
+	}
+	sort.Strings(labels)
+	sort.Strings(want)
+	if !reflect.DeepEqual(labels, want) {
+		t.Fatalf("replayed statements %v, recorded %v", labels, want)
+	}
+	if rep.CommandsHashMatch == nil || !*rep.CommandsHashMatch {
+		t.Fatalf("commands hash differs: replay %q recording %q", rep.CommandsHash, info.Trailer.CommandsHash)
+	}
+	if cmp := replayed.DDLLatency(); cmp == nil || cmp.BusySec <= 0 {
+		t.Fatalf("no latency split in the replay: %+v", cmp)
+	}
+	names, err := dbB.ListCollectionNames(ctx, bson.D{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(names, ",") != "users" {
+		t.Fatalf("collections after the replay = %v, want only users", names)
+	}
+	if existingIndexNames(ctx, dbB.Collection("users"))["ddl_age"] {
+		t.Fatal("the replay left its index")
+	}
+}

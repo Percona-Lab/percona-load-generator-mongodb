@@ -125,6 +125,7 @@ Additional settings not listed above:
 - Connection pool and transport: [Performance Tuning](./performance-tuning.md#connection-pooling) (`max_pool_size`, `min_pool_size`, `max_idle_time`).
 - Driver URI options and TLS client files: [Performance Tuning](./performance-tuning.md#custom-connection-parameters-custom_params) (`custom_params`, `connection_params`).
 - Raw Injector: [Raw Injector](./raw-injector.md) (`raw_injector`, `PLGM_INJECTOR_*`).
+- DDL during the workload: [DDL During the Workload](./ddl-workloads.md#settings-ddl_workload) (`ddl_workload`, `PLGM_DDL_*`).
 - Record pool tuning: [Workloads](./workloads.md#query-accuracy-targeting-existing-records) (`existing_record_hit_rate`, `record_pool_max_size`, `record_pool_bootstrap_sample`).
 - Definition store location: `PLGM_DEFINITIONS_STORE` ([Workloads](./workloads.md#where-definitions-are-stored)).
 - CPU limit: `GOMAXPROCS` ([Performance Tuning](./performance-tuning.md#cpu-utilization-gomaxprocs)).

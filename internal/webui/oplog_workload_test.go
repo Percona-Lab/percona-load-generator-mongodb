@@ -16,6 +16,7 @@ import (
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/config"
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/db"
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/definitions"
+	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/mongo"
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/report"
 	"github.com/Percona-Lab/percona-load-generator-mongodb/internal/stats"
 	driverMongo "go.mongodb.org/mongo-driver/v2/mongo"
@@ -374,5 +375,75 @@ func TestStatsCarryTheOplogRunSummary(t *testing.T) {
 	sum, ok := get()["oplogWorkload"].(map[string]interface{})
 	if !ok || sum["name"] != "Shop oplog" || sum["mix"] == "" {
 		t.Fatalf("stats oplogWorkload = %v", get()["oplogWorkload"])
+	}
+}
+
+// TestOplogWorkloadWithDDLRunsItsSchemaChanges creates an oplog workload with
+// "Run the oplog's schema changes": its DDL definition goes to the library,
+// an oplog run with the DDL card uses it, and deleting the workload removes
+// it.
+func TestOplogWorkloadWithDDLRunsItsSchemaChanges(t *testing.T) {
+	calls := withDDLStartSeams(t)
+	s := newOplogServer(t)
+	s.AppConfig.Duration = "1m"
+	s.AppConfig.Iterations = 1
+	token := scanFixture(t, s)
+	rec := httptest.NewRecorder()
+	s.handleOplogWorkloads(rec, oplogRequest(t, "/api/oplog/workloads", [][2]string{{"token", token}, {"name", "Shop"}, {"namespace", "shop.*"}, {"ddl", "true"}}, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	var out struct{ Workload OplogWorkload }
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	wl := out.Workload
+	if wl.DDLDefinitionID == "" || wl.DDLStatements != 6 || wl.Report.DDL == nil || wl.Report.DDL.Written != 6 {
+		t.Fatalf("workload %+v report ddl %+v", wl, wl.Report.DDL)
+	}
+	def, err := s.DefinitionStore.Get(definitions.KindDDL, wl.DDLDefinitionID)
+	if err != nil || def.Name != "Shop (DDL)" || strings.Contains(def.Content, "canary_pending") {
+		t.Fatalf("DDL definition %+v %v", def, err)
+	}
+
+	req, rec := newMultipartRequest(t, map[string]string{"operation_mode": "oplog", "oplog_workload_id": wl.ID,
+		"ddl_enabled": "true", "ddl_definition_id": wl.DDLDefinitionID, "ddl_schedule": "count", "ddl_count": "6", "ddl_start_after": "10s", "ddl_stop_before": "10s"}, nil)
+	s.handleStart(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("start: %d %s", rec.Code, rec.Body.String())
+	}
+	if defs := <-calls.leftovers; len(defs) != 6 {
+		t.Fatalf("leftover check got %d statements", len(defs))
+	}
+	ctx := <-calls.run
+	if defs := mongo.DDLDefinitionsFrom(ctx); len(defs) != 6 || defs[0].Operation != config.DDLCreateIndex {
+		t.Fatalf("run DDL = %+v", defs)
+	}
+	s.runWG.Wait()
+
+	// Any DDL file of the library also runs with an oplog workload.
+	other, err := s.DefinitionStore.Create(definitions.KindDDL, definitions.Input{Name: "own", Content: `[{"database":"shop","collection":"orders","operation":"createIndex","keys":{"status":1},"name":"own_status"}]`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, rec = newMultipartRequest(t, map[string]string{"operation_mode": "oplog", "oplog_workload_id": wl.ID, "ddl_enabled": "true", "ddl_definition_id": other.ID, "ddl_interval": "20s", "ddl_start_after": "10s", "ddl_stop_before": "10s"}, nil)
+	s.handleStart(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("start with own DDL: %d %s", rec.Code, rec.Body.String())
+	}
+	<-calls.leftovers
+	if defs := mongo.DDLDefinitionsFrom(<-calls.run); len(defs) != 1 || defs[0].Name != "own_status" {
+		t.Fatalf("run DDL = %+v", defs)
+	}
+	s.runWG.Wait()
+
+	if err := s.deleteOplogWorkload(wl.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DefinitionStore.Get(definitions.KindDDL, wl.DDLDefinitionID); err == nil {
+		t.Fatal("the workload's DDL definition must go with it")
+	}
+	if _, err := s.DefinitionStore.Get(definitions.KindDDL, other.ID); err != nil {
+		t.Fatal("a DDL definition the user added must stay")
 	}
 }

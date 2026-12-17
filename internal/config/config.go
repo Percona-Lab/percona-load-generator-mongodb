@@ -170,6 +170,11 @@ type AppConfig struct {
 	// recording stores it in its header; a replay compares every target
 	// with it before sending any operation.
 	WorkloadDataFingerprint string `yaml:"workload_data_fingerprint"`
+
+	// DDLWorkload runs DDL statements from a definition file during the
+	// timed workload. Nil (the default) when the section is absent, so the
+	// config and /api/config output stay unchanged.
+	DDLWorkload *DDLWorkloadConfig `yaml:"ddl_workload" json:"DDLWorkload,omitempty"`
 }
 
 // BuildVersion is the PLGM version, set by main.
@@ -276,6 +281,9 @@ func LoadAppConfig(path string, isWebUI bool) (*AppConfig, error) {
 	if err := ValidateWorkloadTargets(cfg); err != nil {
 		return nil, err
 	}
+	if err := ValidateDDLWorkload(cfg); err != nil {
+		return nil, err
+	}
 
 	// 5. Balance the mix percentages
 	normalizePercentages(cfg, overriddenStats)
@@ -343,6 +351,7 @@ func applyBaseDefaults(cfg *AppConfig) {
 	if cfg.QueriesPath == "" {
 		cfg.QueriesPath = "resources/queries"
 	}
+	ApplyDDLDefaults(cfg)
 
 	if cfg.CSVExportEnabled && cfg.CSVExportPath == "" {
 		cfg.CSVExportPath = "plgm_metrics_export.csv"
@@ -1014,6 +1023,7 @@ func applyEnvOverrides(cfg *AppConfig) map[string]bool {
 	if v := os.Getenv("PLGM_WORKLOAD_DATA_FINGERPRINT"); v != "" {
 		cfg.WorkloadDataFingerprint = v
 	}
+	applyDDLEnvOverrides(cfg)
 	if v := os.Getenv("PLGM_SHARDING_MODE"); v != "" {
 		cfg.ShardingMode = v
 	}

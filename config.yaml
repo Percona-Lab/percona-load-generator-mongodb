@@ -278,6 +278,34 @@ transaction_percent: 0
 debug_mode: false
 
 # ==============================================================================
+# DDL During the Workload (opt-in)
+# ==============================================================================
+# Runs the DDL statements of a DDL definition file (createIndex, dropIndex,
+# createCollection, createView, collMod, renameCollection, dropCollection)
+# WHILE the workers run, on their own schedule. They are not part of the
+# operation mix above. Dropping a workload collection is always refused;
+# renames are allowed and the running workload follows the new name.
+# See docs/ddl-workloads.md. Env overrides: PLGM_DDL_* (e.g. PLGM_DDL_ENABLED).
+# ddl_workload:
+#   enabled: false
+#   ddl_path: "resources/ddl"     # file or directory of .json files; samples for
+#                                 # each collection file: resources/ddl/samples
+#   schedule: interval            # interval | count
+#   interval: "60s"               # time between statement starts
+#   jitter: "0s"                  # up to this much added to each interval
+#   count: 0                      # schedule: count -> starts spread evenly
+#   start_after: "30s"            # warm-up without DDL
+#   stop_before: "30s"            # no new DDL in the last part of the run
+#   order: sequential             # sequential | random (weighted by "weight")
+#   max_concurrent: 1             # statements running at the same time
+#   timeout: "30m"                # per statement (not op_timeout_ms)
+#   on_error: continue            # continue | stop (ends the run)
+#   at_end: wait                  # wait | abandon running statements
+#   rename_mode: coordinated      # traffic to a renamed collection pauses briefly
+#   cleanup: true                 # drop indexes/collections the DDL created
+#   recover_renames: false        # rename back leftovers of a killed run
+
+# ==============================================================================
 # Advanced Performance Optimization
 # ==============================================================================
 # These settings allow fine-grained control over driver behavior and internal buffers.

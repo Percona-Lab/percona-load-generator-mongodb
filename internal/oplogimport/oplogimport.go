@@ -68,6 +68,10 @@ type Options struct {
 	// output), for indexes created before the oplog starts. They are
 	// converted like the oplog's own index builds.
 	IndexSpecs map[string][]IndexSpec
+	// DDL turns the oplog's schema changes into a DDL definition file
+	// (Result.DDL) instead of creating the indexes the oplog builds with
+	// the collections.
+	DDL bool
 }
 
 // IndexSpec is one index as the server describes it.
@@ -120,6 +124,7 @@ type Report struct {
 	SpanSeconds     int64             `json:"span_seconds"`
 	Note            string            `json:"note"`
 	Warnings        []string          `json:"warnings"`
+	DDL             *DDLReport        `json:"ddl,omitempty"`
 }
 
 // Result is the derived workload.
@@ -128,6 +133,8 @@ type Result struct {
 	Collections []config.CollectionDefinition `json:"collections"`
 	Queries     []config.QueryDefinition      `json:"queries"`
 	Settings    Settings                      `json:"settings"`
+	// DDL holds the statements of the DDL file (Options.DDL).
+	DDL []config.DDLDefinition `json:"ddl,omitempty"`
 }
 
 // Errors.
@@ -159,6 +166,7 @@ func Analyze(inputs []Input, opts Options) (*Result, error) {
 		return nil, err
 	}
 	c := newCollector(sel)
+	c.wantDDL = opts.DDL
 	if err := c.read(inputs); err != nil {
 		return nil, err
 	}
@@ -276,6 +284,9 @@ type collector struct {
 	last     uint32
 	warnings []string
 	warned   map[string]bool
+	wantDDL  bool
+	ddlLog   []ddlEntry
+	ddlOver  uint64
 }
 
 func newCollector(sel *selection) *collector {
@@ -490,6 +501,9 @@ func (c *collector) ddl(ns, db, cmd string, o bson.Raw) {
 		// Database-level (dropDatabase, ...).
 		if c.sel == nil || c.sel.matchDB(db) {
 			c.ddlAll[cmd]++
+			if c.sel != nil {
+				c.logDDL("", db, cmd, o)
+			}
 		}
 		return
 	}
@@ -498,6 +512,7 @@ func (c *collector) ddl(ns, db, cmd string, o bson.Raw) {
 		c.skip(SkipNamespaceNotSelected, 1)
 		return
 	}
+	c.logDDL(ns, db, cmd, o)
 	c.ddlAll[cmd]++
 	if a.sum.DDL == nil {
 		a.sum.DDL = map[string]uint64{}

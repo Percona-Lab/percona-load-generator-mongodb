@@ -91,7 +91,14 @@ func workloadRecordHeader(ctx context.Context, db *mongo.Database, collections [
 	if err != nil {
 		return workloadrec.Header{}, fmt.Errorf("hash query definitions: %w", err)
 	}
+	var ddl *workloadrec.DDLRecording
+	if defs := ddlDefinitionsFrom(ctx); len(defs) > 0 && cfg.DDLEnabled() {
+		if ddl, err = ddlRecordingFor(defs, cfg); err != nil {
+			return workloadrec.Header{}, err
+		}
+	}
 	return workloadrec.Header{
+		DDL:             ddl,
 		Outcomes:        cfg.WorkloadRecordOutcomes,
 		ResultChecksums: cfg.WorkloadRecordOutcomes && cfg.WorkloadRecordResultChecksums,
 		PLGMVersion:     config.BuildVersion,

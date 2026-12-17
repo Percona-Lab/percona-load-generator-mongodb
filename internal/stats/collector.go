@@ -224,6 +224,10 @@ func (h *LatencyHistogram) SnapshotAndReset() (count int64, p50, p95, p99, max f
 }
 
 type Collector struct {
+	// ddl holds the DDL statements run during the workload (ddl_workload).
+	ddl    ddlLog
+	ddlLat ddlLatency
+
 	FindOps   uint64
 	InsertOps uint64
 	UpsertOps uint64
@@ -622,6 +626,9 @@ func (c *Collector) LatencyHeatmap() []LatencyBucket {
 
 func (c *Collector) Track(opType string, duration time.Duration) {
 	ms := float64(duration.Nanoseconds()) / 1e6
+	if c.ddlLat.on.Load() {
+		c.recordDDLLatency(opType, ms, 1, duration)
+	}
 	c.TotalHist.Record(ms)
 	c.IntervalTotalHist.Record(ms)
 	c.UITotalHist.Record(ms)
@@ -669,6 +676,9 @@ func (c *Collector) Track(opType string, duration time.Duration) {
 
 func (c *Collector) Add(opType string, count int64, duration time.Duration) {
 	ms := float64(duration.Nanoseconds()) / 1e6
+	if c.ddlLat.on.Load() {
+		c.recordDDLLatency(opType, ms, count, duration)
+	}
 	c.TotalHist.RecordBatch(ms, count)
 	c.IntervalTotalHist.RecordBatch(ms, count)
 	c.UITotalHist.RecordBatch(ms, count)
@@ -986,6 +996,8 @@ func (c *Collector) PrintFinalSummary(duration time.Duration, silent ...bool) {
 
 	c.printAccuracySummary()
 	c.printKeyAgeSummary()
+	c.printDDLSummary(os.Stdout)
+	c.printDDLLatency(os.Stdout)
 }
 
 // printAccuracySummary reports how well the workload targeted existing records.
@@ -1153,6 +1165,14 @@ func PrintConfiguration(appCfg *config.AppConfig, collections []config.Collectio
 		}
 	}
 	fmt.Fprintf(w, "  Workload Mode:\t%s\n", mode)
+	if appCfg.DDLEnabled() {
+		d := appCfg.DDLWorkload
+		every := "every " + d.Interval
+		if d.Schedule == config.DDLScheduleCount {
+			every = fmt.Sprintf("%d times", d.Count)
+		}
+		fmt.Fprintf(w, "  DDL Workload:\t%s, %s from +%s to %s before the end (%s, cleanup %v)\n", d.DDLPath, every, d.StartAfter, d.StopBefore, d.Order, d.CleanupEnabled())
+	}
 
 	w.Flush()
 

@@ -102,6 +102,7 @@ func (s *WebServer) startMultiTarget(w http.ResponseWriter, ctx context.Context,
 		return
 	}
 	concurrent := plan.Mode == config.WorkloadTargetsConcurrent
+	plan.Deps.CheckDDLLeftovers = checkDDLLeftoversFn
 	plan.Deps.Connect = func(ctx context.Context, tcfg *config.AppConfig, dbName string) (*mongodrv.Database, func(), error) {
 		conn, err := connectFn(ctx, tcfg, dbName)
 		if err != nil {

@@ -178,7 +178,7 @@ func executeStandard(ctx context.Context, wCfg workloadConfig, req *opRequest, s
 	case "find", "updateOne", "updateMany", "deleteOne", "deleteMany", "aggregate":
 		wCfg.collector.RecordTargeting(req.usedExisting)
 	}
-	coll := getCollectionHandle(wCfg.database, req.col)
+	coll := wCfg.ddl.collection(wCfg.database, req.col)
 	ns := collectionNamespace(wCfg.database, req.col)
 	success := true
 	// opErr is the outcome's error; it includes cursor errors, which do not
@@ -224,7 +224,7 @@ func executeStandard(ctx context.Context, wCfg workloadConfig, req *opRequest, s
 		if req.hint != nil {
 			aggOpts = append(aggOpts, options.Aggregate().SetHint(req.hint))
 		}
-		cursor, err := coll.Aggregate(ctx, req.pipeline, aggOpts...)
+		cursor, err := coll.Aggregate(ctx, wCfg.ddl.rewritePipeline(req.col.DatabaseName, req.pipeline), aggOpts...)
 		if err == nil {
 			_, opErr = drainCursor(ctx, cursor, rr)
 		} else {
@@ -582,7 +582,7 @@ type txInnerOp struct {
 
 // executeTxInnerOp sends one operation inside a transaction.
 func executeTxInnerOp(sessCtx context.Context, wCfg workloadConfig, op *txInnerOp) {
-	coll := getCollectionHandle(wCfg.database, op.col)
+	coll := wCfg.ddl.collection(wCfg.database, op.col)
 	ns := collectionNamespace(wCfg.database, op.col)
 	switch op.opType {
 	case "find":
@@ -631,6 +631,32 @@ func txInnerCommand(db *mongo.Database, op *txInnerOp) bson.D {
 		args = bson.D{{Key: "documents", Value: op.docs}}
 	}
 	return bson.D{{Key: "op", Value: op.opType}, {Key: "ns", Value: collectionNamespace(db, op.col)}, {Key: "args", Value: args}}
+}
+
+// executeDDLCommand sends one command of the DDL workload (ddl_workload).
+// DDL is not a worker operation: it is not recorded, counted in the mix, or
+// part of throughput; the DDL runtime records it as a DDL event.
+func executeDDLCommand(ctx context.Context, db *mongo.Database, cmd bson.D) (time.Duration, error) {
+	start := time.Now()
+	err := db.RunCommand(ctx, cmd).Err()
+	return time.Since(start), err
+}
+
+// executeGated runs executeStandard inside the rename gate of the
+// operation's collection (every gate for aggregations, whose stages can name
+// other collections). Without DDL renames it is executeStandard.
+func executeGated(ctx context.Context, wCfg workloadConfig, req *opRequest, start time.Time, out *workloadrec.Outcome) (bool, opIdentity) {
+	if wCfg.ddl == nil {
+		return executeStandard(ctx, wCfg, req, start, out)
+	}
+	var release func()
+	if req.opType == "aggregate" {
+		release = wCfg.ddl.enterAll()
+	} else {
+		release = wCfg.ddl.enter(req.col)
+	}
+	defer release()
+	return executeStandard(ctx, wCfg, req, start, out)
 }
 
 // recordOp hands one sent operation to the recorder, if recording is on.

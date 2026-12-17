@@ -67,16 +67,19 @@ func (c *Collector) SetWorkloadOutcomeFile(info *WorkloadOutcomeFileInfo) {
 // literal values. HeaderHash identifies the recording: two runs with the same
 // hash replayed the same operations.
 type WorkloadReplayInfo struct {
-	FileName     string `json:"file_name"`
-	HeaderHash   string `json:"header_hash"`
-	Mode         string `json:"mode"`
-	Workers      int    `json:"workers"`
-	OpsTotal     uint64 `json:"ops_total"`
-	OpsReplayed  uint64 `json:"ops_replayed"`
-	OpsFailed    uint64 `json:"ops_failed"`
-	Status       string `json:"status"`
-	Reason       string `json:"reason,omitempty"`
-	SourceStatus string `json:"source_status"`
+	FileName string `json:"file_name"`
+	// DDLStatements counts the recording's DDL statements the replay runs
+	// at their recorded times (timed mode only).
+	DDLStatements int    `json:"ddl_statements,omitempty"`
+	HeaderHash    string `json:"header_hash"`
+	Mode          string `json:"mode"`
+	Workers       int    `json:"workers"`
+	OpsTotal      uint64 `json:"ops_total"`
+	OpsReplayed   uint64 `json:"ops_replayed"`
+	OpsFailed     uint64 `json:"ops_failed"`
+	Status        string `json:"status"`
+	Reason        string `json:"reason,omitempty"`
+	SourceStatus  string `json:"source_status"`
 	// DurationIgnored is the configured duration, which a replay ignores.
 	DurationIgnored string `json:"duration_ignored,omitempty"`
 	// CommandsHash covers the commands sent, per worker in order;

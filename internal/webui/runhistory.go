@@ -67,6 +67,8 @@ type RunSummary struct {
 	// ServerKeyAges holds every server's key ages on a run on several
 	// servers (KeyAges is then the reference server's).
 	ServerKeyAges []ServerKeyAges `json:"server_key_ages,omitempty"`
+	// DDL is set on runs with Schema Changes (DDL): settings and counts.
+	DDL *DDLRunSummary `json:"ddl,omitempty"`
 }
 
 // RunDashboard is one completed run, enough to reopen its dashboard without
@@ -505,6 +507,7 @@ func (s *WebServer) captureDashboardLocked() *RunDashboard {
 	if wl := s.dashboardOplog; wl != nil {
 		snap.Config["oplog_workload"] = newOplogRunSummary(wl)
 	}
+	snap.DDL = newDDLRunSummary(cfg, s.dashboardDDL, collector)
 	if s.InsightsCache != nil {
 		if raw, err := json.Marshal(s.InsightsCache); err == nil {
 			snap.Insights = raw
@@ -600,6 +603,10 @@ func redactRunConfig(cfg *config.AppConfig, mode string) map[string]any {
 	if k := cfg.AccessPattern.NormalizedKind(); k != accesspattern.KindUniform {
 		out["access_pattern"] = cfg.AccessPattern.Label()
 	}
+	// Only stored when on, so runs without DDL store what they did before.
+	if cfg.DDLEnabled() {
+		out["ddl_workload"] = ddlSettingsLabel(cfg.DDLWorkload)
+	}
 	if n := len(cfg.WorkloadReplayTargets); n > 0 {
 		labels := make([]string, 0, n)
 		for _, t := range cfg.WorkloadReplayTargets {
@@ -664,6 +671,9 @@ func dashboardStats(s *WebServer, collector *stats.Collector, charts []stats.UIC
 	}
 	if v := collector.KeyAges().View(); v != nil {
 		statsOut["keyAges"] = v
+	}
+	if sum := newDDLRunSummary(s.AppConfig, s.dashboardDDL, collector); sum != nil {
+		statsOut["ddl"] = sum
 	}
 	if mt := multiTargetStatus(s.multiTarget); mt != nil {
 		statsOut["multi_target"] = mt
@@ -836,6 +846,7 @@ func reportFromDashboard(snap *RunDashboard) report.ReportData {
 	if sum, ok := storedOplogRunSummary(snap.Config); ok {
 		data.OplogItems, data.OplogNotes = sum.reportItems()
 	}
+	data.DDL = snap.DDL.reportSection()
 	if items := keyAgeReportItemsFor(snap.KeyAges, snap.ServerKeyAges); len(items) > 0 {
 		ap := "uniform" // only a skewed pattern is stored
 		if v, ok := snap.Config["access_pattern"]; ok {

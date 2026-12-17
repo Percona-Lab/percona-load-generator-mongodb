@@ -50,6 +50,7 @@ type Entry struct {
 
 	cmd       []byte
 	iteration int
+	ddl       *DDLLine
 }
 
 // Options configure a Recorder. The zero value is an unlimited,
@@ -106,6 +107,7 @@ type Recorder struct {
 	reserve      int64
 	block        bool
 	multi        bool
+	hasDDL       bool
 	compression  string
 	outcomes     bool
 	checksums    bool
@@ -113,6 +115,7 @@ type Recorder struct {
 	done         chan struct{}
 	state        atomic.Int32
 	ops          atomic.Uint64
+	ddlLines     atomic.Uint64
 	bytes        atomic.Int64
 	iteration    atomic.Int32
 	waits        atomic.Uint64
@@ -183,6 +186,9 @@ func NewRecorder(path string, opts Options, h Header) (*Recorder, error) {
 		return nil, err
 	}
 	h.Type, h.Format, h.FailurePolicy, h.MaxBytes = LineHeader, FormatVersion, opts.Policy(), opts.MaxBytes
+	if h.DDL != nil {
+		h.Format = FormatVersionDDL
+	}
 	h.Backpressure = ""
 	if opts.Backpressure == BackpressureBlock {
 		h.Backpressure = BackpressureBlock
@@ -195,7 +201,7 @@ func NewRecorder(path string, opts Options, h Header) (*Recorder, error) {
 	}
 	r := &Recorder{
 		path: path, maxBytes: opts.MaxBytes, reserve: 1024 + 200*int64(h.Workers+1) + 64*int64(h.Iterations),
-		block: opts.Backpressure == BackpressureBlock, multi: h.Iterations > 1, compression: opts.Compression, outcomes: h.Outcomes, checksums: h.ResultChecksums,
+		block: opts.Backpressure == BackpressureBlock, multi: h.Iterations > 1, hasDDL: h.DDL != nil, compression: opts.Compression, outcomes: h.Outcomes, checksums: h.ResultChecksums,
 		ch: make(chan Entry, opts.QueueSize), done: make(chan struct{}),
 		f: f, file: cw, comp: comp, w: bufio.NewWriterSize(comp, 1<<20),
 		workerSeq: map[int]uint64{}, hashes: map[int]*StreamHash{}, iterOps: map[int]uint64{},
@@ -313,6 +319,49 @@ func (r *Recorder) Record(e Entry) {
 	r.addWait(time.Since(t0))
 }
 
+// RecordDDL queues one started DDL statement. Only recordings whose header
+// has a ddl block take them; others ignore the call.
+func (r *Recorder) RecordDDL(l DDLLine) {
+	if r == nil || !r.hasDDL || r.state.Load() != stateRecording {
+		return
+	}
+	l.Type = LineDDL
+	if r.multi {
+		l.Iteration = int(r.iteration.Load())
+	}
+	e := Entry{ddl: &l}
+	select {
+	case r.ch <- e:
+		return
+	default:
+	}
+	if !r.block {
+		r.stop(stateFailed, reasonQueueFull)
+		return
+	}
+	t0 := time.Now()
+	r.ch <- e
+	r.addWait(time.Since(t0))
+}
+
+func (r *Recorder) writeDDL(l *DDLLine) {
+	r.buf.Reset()
+	if err := r.enc.Encode(l); err != nil {
+		r.stop(stateFailed, "encode_error: "+err.Error())
+		return
+	}
+	if r.maxBytes > 0 && r.bytes.Load()+int64(r.buf.Len())+r.reserve > r.maxBytes {
+		r.stop(stateTruncated, reasonMaxBytes)
+		return
+	}
+	if _, err := r.w.Write(r.buf.Bytes()); err != nil {
+		r.stop(stateFailed, "write_error: "+err.Error())
+		return
+	}
+	r.bytes.Add(int64(r.buf.Len()))
+	r.ddlLines.Add(1)
+}
+
 func (r *Recorder) addWait(d time.Duration) {
 	r.waits.Add(1)
 	r.waitTotal.Add(int64(d))
@@ -365,6 +414,10 @@ func (r *Recorder) run() {
 func (r *Recorder) write(e Entry) {
 	if r.beforeWrite != nil {
 		r.beforeWrite()
+	}
+	if e.ddl != nil {
+		r.writeDDL(e.ddl)
+		return
 	}
 	cmd := e.cmd
 	r.seq++
@@ -462,7 +515,7 @@ func (r *Recorder) Close() Result {
 		if status == StatusRecording {
 			status = StatusComplete
 		}
-		t := Trailer{Type: LineTrailer, Status: status, Reason: reason, Ops: r.ops.Load(), WorkerOps: map[string]uint64{}, WorkerHashes: map[string]string{}}
+		t := Trailer{Type: LineTrailer, Status: status, Reason: reason, Ops: r.ops.Load(), WorkerOps: map[string]uint64{}, WorkerHashes: map[string]string{}, DDLStatements: r.ddlLines.Load()}
 		sums := make(map[int]string, len(r.hashes))
 		for id, h := range r.hashes {
 			sums[id] = h.Sum()

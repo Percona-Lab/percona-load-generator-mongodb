@@ -361,6 +361,8 @@
         }
 
         .form-group .settings-help,
+        .replay-ddl-hint.is-warning { border-left: 3px solid var(--p-sunrise, #f0b336); padding-left: 8px; }
+        .replay-ddl-hint .btn-small { margin-left: 6px; }
         .form-group .settings-note {
             margin: 6px 0 0;
             font-size: var(--fs-sm);
@@ -1313,6 +1315,12 @@
             flex: 0 0 auto;
             min-width: 160px;
         }
+
+        .run-label-field { flex: 0 1 260px; min-width: 180px; display: flex; flex-direction: column; gap: 2px; }
+        .run-label-field label { font-size: var(--fs-sm, 12px); font-weight: 600; color: var(--text-secondary); }
+        .run-label-field input { width: 100%; }
+        .run-label-hint { font-size: var(--fs-sm, 12px); line-height: 1.35; color: var(--text-secondary); }
+        .run-label-hint.warn { color: var(--p-fire); font-weight: 600; }
 
         body:not(.mode-active) .launch-bar {
             display: none;
@@ -2755,6 +2763,20 @@
                 <div id="keyAgeBody" class="insights-status-line"></div>
             </div>
 
+            <div id="ddlDashCard" class="mat-card" style="display:none; margin-top: 16px;">
+                <div class="mat-card-title">Schema changes (DDL)</div>
+                <div class="settings-help">DDL statements that ran during the workload, and the latency of operations that overlapped one against the rest of the run. The charts mark each statement.</div>
+                <div id="ddlDashSummary" class="insights-status-line"></div>
+                <div class="replay-table-wrap"><table class="data-table" id="ddlDashStatements">
+                    <thead><tr><th>Statement</th><th>Operation</th><th>Runs</th><th>Errors</th><th>Skipped</th><th>p50</th><th>Max</th><th>Traffic paused (max)</th></tr></thead>
+                    <tbody></tbody>
+                </table></div>
+                <div class="replay-table-wrap"><table class="data-table" id="ddlDashLatency">
+                    <thead><tr><th>Type</th><th>Ops during DDL</th><th>p95 (ms)</th><th>p99 (ms)</th><th>Ops outside</th><th>p95 (ms)</th><th>p99 (ms)</th><th>p99 change</th></tr></thead>
+                    <tbody></tbody>
+                </table></div>
+            </div>
+
             <div id="multiTargetCard" class="mat-card" style="display:none; margin-top: 16px;">
                 <div class="mat-card-title">Multi-target replay</div>
                 <div id="multiTargetSummary" class="insights-status-line"></div>
@@ -3332,6 +3354,8 @@
                                     <div class="settings-note" id="oplogIndexFileNote">For indexes created before the oplog starts: a JSON object of namespace to <code>getIndexes()</code> output, for example from <code>mongosh --quiet --eval 'const o={}; db.getCollectionNames().forEach(c => o[db.getName()+"."+c] = db.getCollection(c).getIndexes()); print(EJSON.stringify(o))'</code>. Partial filters keep no values.</div>
                                 </div>
                             </div>
+                            <div class="checkbox-group"><input type="checkbox" id="oplogDDL"><label for="oplogDDL">Run the Oplog's Schema Changes During the Workload</label></div>
+                            <div class="settings-note" id="oplogDDLNote"><strong>On:</strong> the schema changes PLGM can repeat (index builds and drops, renames, collMod, collections the oplog creates and drops) become a DDL definition in the library, run once each in oplog order during the workload (Schema Changes (DDL) card). Indexes the oplog builds are then built during the run, not before it. Changes that would drop workload data or that hold values (validators, views) are listed, not run. <strong>Off (default):</strong> schema changes are not run; indexes from the oplog are created with the collections. Either way, any DDL file from the library can run with the workload: turn on Schema Changes (DDL).</div>
                             <div class="oplog-toolbar">
                                 <button type="button" class="btn btn-primary btn-small" id="oplogCreateBtn" onclick="createOplogWorkload()">Create workload</button>
                             </div>
@@ -3490,6 +3514,51 @@
                                 </div>
                             </div>
                         </div>
+                    </div>
+                </section>
+
+                <section class="settings-card" id="ddlCard">
+                    <h4>Schema Changes (DDL)</h4>
+                    <div class="settings-help">Runs the DDL statements of a DDL definition file <strong>while</strong> the workers run: index builds and drops, <code>collMod</code>, temporary collections and views, and renames of workload collections. They run on their own schedule and are not part of the operation mix. Dropping a workload collection is always refused; renames are allowed and the running workload follows the new name. At the end of every iteration, renamed collections get their names back.</div>
+                    <div class="setting-row">
+                        <div class="checkbox-group"><input type="checkbox" id="ddlEnabled" name="ddl_enabled" value="true" onchange="onDDLToggle()"><label for="ddlEnabled">Run DDL During the Workload</label></div>
+                        <div class="settings-note" id="ddlEnabledNote"><strong>On:</strong> the statements of the chosen DDL definition run during the timed workload, between Start After and Stop Before; the summary and Completed Runs list them. <strong>Off (default):</strong> no DDL runs, also when config.yaml turns <code>ddl_workload.enabled</code> on. Command line: <code>ddl_workload</code>, <code>PLGM_DDL_ENABLED</code>.</div>
+                    </div>
+                    <div id="ddlFields" hidden>
+                        <div class="field-row">
+                            <div class="form-group">
+                                <label for="ddlDefinition">DDL Definition</label>
+                                <select class="f-lg" id="ddlDefinition" name="ddl_definition_id" onchange="onDDLDefinitionChange()"><option value="">No DDL definition in the library</option></select>
+                                <div class="settings-note" id="ddlDefinitionSummary" role="status"></div>
+                            </div>
+                            <div class="form-group">
+                                <label for="ddlUpload">Add a DDL File to the Library</label>
+                                <input type="file" id="ddlUpload" accept=".json,application/json" onchange="uploadDDLDefinition(this)">
+                                <div class="settings-note" id="ddlUploadStatus" role="status"></div>
+                            </div>
+                        </div>
+                        <div class="grid-3">
+                            <div class="form-group"><label for="ddlSchedule">Schedule</label><select id="ddlSchedule" name="ddl_schedule" onchange="onDDLScheduleChange()"><option value="interval">Every interval</option><option value="count">A number of statements, spread evenly</option></select></div>
+                            <div class="form-group" data-ddl-schedule="interval"><label for="ddlInterval">Interval</label><input class="f-xs" type="text" id="ddlInterval" name="ddl_interval" value="60s"></div>
+                            <div class="form-group" data-ddl-schedule="interval"><label for="ddlJitter">Jitter</label><input class="f-xs" type="text" id="ddlJitter" name="ddl_jitter" value="0s"></div>
+                            <div class="form-group" data-ddl-schedule="count" hidden><label for="ddlCount">Statements</label><input class="f-xs" type="number" id="ddlCount" name="ddl_count" value="0" min="0"></div>
+                            <div class="form-group"><label for="ddlStartAfter">Start After</label><input class="f-xs" type="text" id="ddlStartAfter" name="ddl_start_after" value="30s"></div>
+                            <div class="form-group"><label for="ddlStopBefore">Stop Before the End</label><input class="f-xs" type="text" id="ddlStopBefore" name="ddl_stop_before" value="30s"></div>
+                            <div class="form-group"><label for="ddlOrder">Order</label><select id="ddlOrder" name="ddl_order"><option value="sequential">File order, repeating</option><option value="random">Random, by weight</option></select></div>
+                            <div class="form-group"><label for="ddlMaxConcurrent">At the Same Time</label><input class="f-xs" type="number" id="ddlMaxConcurrent" name="ddl_max_concurrent" value="1" min="1"></div>
+                            <div class="form-group"><label for="ddlTimeout">Timeout per Statement</label><input class="f-xs" type="text" id="ddlTimeout" name="ddl_timeout" value="30m"></div>
+                            <div class="form-group"><label for="ddlOnError">When a Statement Fails</label><select id="ddlOnError" name="ddl_on_error"><option value="continue">Continue</option><option value="stop">Stop the run</option></select></div>
+                            <div class="form-group"><label for="ddlAtEnd">At the End of the Workload</label><select id="ddlAtEnd" name="ddl_at_end"><option value="wait">Wait for running statements</option><option value="abandon">Abandon running statements</option></select></div>
+                        </div>
+                        <div class="setting-row">
+                            <div class="form-group"><label for="ddlRenameMode">Renames</label><select id="ddlRenameMode" name="ddl_rename_mode"><option value="coordinated">Coordinated</option><option value="live">Live</option></select></div>
+                            <div class="settings-note" id="ddlRenameModeNote"><strong>Live:</strong> no pause; operations that still use the old name can fail or write to a new, stray collection under it, which is counted and dropped at the end. <strong>Coordinated (default):</strong> traffic to the collection pauses while it is renamed (running operations finish first), so no operation fails or reaches the old name. <code>ddl_workload.rename_mode</code>, <code>PLGM_DDL_RENAME_MODE</code>.</div>
+                        </div>
+                        <div class="checkbox-row">
+                            <div class="checkbox-group"><input type="checkbox" id="ddlCleanup" name="ddl_cleanup" value="true" checked><label for="ddlCleanup">Drop What the DDL Created</label></div>
+                            <div class="checkbox-group"><input type="checkbox" id="ddlRecoverRenames" name="ddl_recover_renames" value="true"><label for="ddlRecoverRenames">Rename Back Leftovers of a Killed Run</label></div>
+                        </div>
+                        <div class="settings-note">Durations use Go syntax (<code>30s</code>, <code>5m</code>, <code>1h</code>). Start After plus Stop Before must be shorter than Duration. Drop What the DDL Created removes the indexes, collections, and views the statements created at the end of every iteration; indexes that existed before are never dropped. A killed run can leave a collection renamed; the next run then stops before setup, unless Rename Back Leftovers is on. With Record, the recording keeps the DDL with the operations; replay it in Timed mode, which runs each statement at the moment it ran. Not available with replay (the replay uses the recording's DDL, on one or several servers). With deterministic traffic on several servers, every server runs the same DDL at the same times.</div>
                     </div>
                 </section>
 
@@ -3689,8 +3758,9 @@
                                     <option value="timed">Timed (recorded offsets; reports lag)</option>
                                 </select>
                             </div>
-                            <div class="settings-note" id="workloadReplayModeNote"><strong>Timed:</strong> sends each operation at its recorded offset from the start and reports how far behind it fell (lag). <strong>Per worker (default):</strong> each worker sends its recorded operations in order, as fast as possible. <span class="setting-keys"><code>workload_replay_mode</code> / <code>PLGM_WORKLOAD_REPLAY_MODE</code></span></div>
+                            <div class="settings-note" id="workloadReplayModeNote"><strong>Timed:</strong> sends each operation at its recorded offset from the start and reports how far behind it fell (lag). <strong>Per worker (default):</strong> each worker sends its recorded operations in order, as fast as possible. A recording with schema changes (DDL) replays only in Timed mode: the DDL needs the recorded clock to land among the same operations. <span class="setting-keys"><code>workload_replay_mode</code> / <code>PLGM_WORKLOAD_REPLAY_MODE</code></span></div>
                         </div>
+                        <div class="settings-note replay-ddl-hint" id="workloadReplayDDLHint" role="status" aria-live="polite" hidden></div>
                         <div class="setting-row">
                             <div class="setting-control">
                                 <label for="workloadReplayOps">Replay Operations</label>
@@ -4183,9 +4253,8 @@
                                 <div class="settings-note"><code>trend_default_comparison</code> / <code>PLGM_TREND_DEFAULT_COMPARISON</code></div>
                             </div>
                             <div class="form-group" style="margin-bottom:0;">
-                                <label for="trendRunLabel">Run label</label>
-                                <input class="f-md" type="text" id="trendRunLabel" name="trend_run_label" maxlength="64" placeholder="mongo-&lt;server version&gt;">
-                                <div class="settings-note">Default: <code>mongo-&lt;server version&gt;</code>, or <code>run-&lt;UTC time&gt;</code> when the version is unknown. Up to 64 bytes; editable later. <code>trend_run_label</code> / <code>PLGM_TREND_RUN_LABEL</code></div>
+                                <label>Run label</label>
+                                <div class="settings-note">Set in the <strong>Run label</strong> box next to <strong>Launch Workload</strong>, on every task. To rename a run that already finished, use <strong>Rename</strong> in the stored runs list below. <code>trend_run_label</code> / <code>PLGM_TREND_RUN_LABEL</code></div>
                             </div>
                             <div class="form-group" style="margin-bottom:0;">
                                 <label for="trendBaselineStore">Store path</label>
@@ -4269,6 +4338,11 @@
                     <div class="launch-bar">
                         <div id="configInlineError" class="settings-inline-error" role="alert"></div>
                         <div class="footer" id="formFooter">
+                            <div class="run-label-field">
+                                <label for="trendRunLabel">Run label</label>
+                                <input type="text" id="trendRunLabel" name="trend_run_label" maxlength="64" placeholder="mongo-&lt;server version&gt;" aria-describedby="runLabelHint" autocomplete="off">
+                                <div id="runLabelHint" class="run-label-hint" aria-live="polite"></div>
+                            </div>
                             <p id="effectiveSummary" class="effective-summary"></p>
                             <button type="submit" class="btn btn-primary btn-lg" id="startBtn">Launch Workload</button>
                         </div>
@@ -4803,7 +4877,7 @@
         }
 
         async function loadDefinitionLibrary() {
-            await Promise.all([loadDefinitions('collection'), loadDefinitions('query')]);
+            await Promise.all([loadDefinitions('collection'), loadDefinitions('query'), loadDDLDefinitions()]);
             restoreLastDefinitionSelections();
         }
 
@@ -5241,6 +5315,7 @@
             if (e.ops !== undefined && e.ops !== null) parts.push(`${Number(e.ops).toLocaleString('en-US')} ops`);
             parts.push(formatRecordingSize(e.size_bytes));
             if (when) parts.push(when);
+            if (e.ddl) parts.push(e.ddl_statements != null ? `${Number(e.ddl_statements)} schema changes (DDL): Timed only` : 'schema changes (DDL): Timed only');
             if (e.source === 'import') parts.push('imported traffic');
             else if (e.source === 'run') parts.push('recorded by this server');
             if (e.status && e.status !== 'complete') parts.push(e.status);
@@ -5282,6 +5357,7 @@
             const pathEl = document.getElementById('workloadReplayPath');
             if (!sel || !pathEl) return;
             const list = Array.isArray(data && data.recordings) ? data.recordings : [];
+            serverRecordingList = list;
             const dirs = Array.isArray(data && data.directories) ? data.directories : [];
             const where = dirs.length ? dirs.join(', ') : 'its recordings directory';
             sel.innerHTML = '';
@@ -5327,6 +5403,7 @@
                 ? `${list.length}${data.truncated ? ' (newest)' : ''} recording${list.length === 1 ? '' : 's'} on the PLGM server in ${where}.`
                 : `No recordings found on the PLGM server in ${where}. Record a workload first (Record workload task), convert captured traffic (Import Traffic), or enter a server path or upload a file.`;
             setRecordingStatus(count + extra, extra.includes('no longer') ? 'error' : (list.length ? '' : 'empty'));
+            updateReplayDDLHint();
         }
         function onReplayRecordingPicked() {
             const sel = document.getElementById('workloadReplayRecording');
@@ -5337,6 +5414,62 @@
             const opt = sel.selectedOptions && sel.selectedOptions[0];
             if (sel.value && opt) setRecordingStatus(`Selected on the PLGM server: ${sel.value}`, '');
             pathEl.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        // Schema changes (DDL) in the recording chosen for replay: true, false,
+        // or null when unknown (a compressed upload). Server recordings say
+        // so in the list; an uncompressed upload's header is read here.
+        let serverRecordingList = [];
+        let uploadedRecordingDDL = null;
+        function replayRecordingDDL() {
+            if (document.getElementById('workloadReplayFile')?.files?.length) return uploadedRecordingDDL;
+            const path = (document.getElementById('workloadReplayPath')?.value || '').trim();
+            const e = serverRecordingList.find(r => r.path === path);
+            return e ? { has: !!e.ddl, statements: e.ddl_statements } : null;
+        }
+        async function readUploadedRecordingDDL(input) {
+            uploadedRecordingDDL = null;
+            const file = input && input.files ? input.files[0] : null;
+            if (file) {
+                try {
+                    const blob = file.slice(0, 4 << 20);
+                    const head = typeof blob.text === 'function' ? await blob.text() : await new Promise((resolve, reject) => {
+                        const r = new FileReader();
+                        r.onload = () => resolve(String(r.result || ''));
+                        r.onerror = reject;
+                        r.readAsText(blob);
+                    });
+                    if (head.startsWith('{')) {
+                        const h = JSON.parse(head.split('\n')[0]);
+                        uploadedRecordingDDL = { has: !!h.ddl, statements: null };
+                    }
+                } catch (e) { /* the server checks the file at launch */ }
+            }
+            updateReplayDDLHint();
+        }
+        function updateReplayDDLHint() {
+            const el = document.getElementById('workloadReplayDDLHint');
+            if (!el) return;
+            const ddl = replayRecordingDDL();
+            if (!ddl || !ddl.has) { el.hidden = true; el.innerHTML = ''; el.classList.remove('is-warning'); return; }
+            const n = ddl.statements != null ? `${Number(ddl.statements)} schema change${Number(ddl.statements) === 1 ? '' : 's'} (DDL)` : 'schema changes (DDL)';
+            const timed = document.getElementById('workloadReplayMode')?.value === 'timed';
+            const readsOnly = document.getElementById('workloadReplayOps')?.value === 'reads_only';
+            if (!timed) {
+                el.innerHTML = `<strong>This recording includes ${escHtml(n)}, which replay only in Timed mode.</strong> Per worker sends operations as fast as the target allows, so it cannot place the DDL among the same operations, and the replay would be refused. <button type="button" class="btn btn-secondary btn-small" id="workloadReplayUseTimed">Use Timed</button>`;
+                el.classList.add('is-warning');
+                document.getElementById('workloadReplayUseTimed').addEventListener('click', () => {
+                    const m = document.getElementById('workloadReplayMode');
+                    m.value = 'timed';
+                    m.dispatchEvent(new Event('change', { bubbles: true }));
+                });
+            } else if (readsOnly) {
+                el.innerHTML = `<strong>This recording includes ${escHtml(n)}.</strong> With Reads only they are not replayed, so this target keeps its schema and data.`;
+                el.classList.remove('is-warning');
+            } else {
+                el.innerHTML = `<strong>This recording includes ${escHtml(n)}.</strong> What to expect: each statement runs at the moment it ran in the recording, among the same operations, and renamed collections are followed the same way (paused or live, as recorded). At the end, renamed collections get their names back and what the DDL created is dropped, as in the recorded run. Expect the same pauses and latency spikes; if the target falls behind (lag), the DDL still runs on the recorded clock. The dashboard marks each statement and compares latency during DDL with the rest.${runOnSeveral() && listedReplayTargets().length ? ' Each server runs the DDL on its own, on the same recorded clock, and is checked for renamed collections a killed run left behind before its data is prepared.' : ''}`;
+                el.classList.remove('is-warning');
+            }
+            el.hidden = false;
         }
         function onReplayPathTyped() {
             const sel = document.getElementById('workloadReplayRecording');
@@ -5697,6 +5830,7 @@
         // Messages from the record/replay checks, mapped to the control that fixes them.
         // Anything not listed is matched by the label named earliest in the message.
         const configErrorTargets = [
+            [/^Run label/, '#trendRunLabel'],
             [/^Replay target|^Replay Targets/, '#workloadReplayTargetsList'],
             [/Random Seed/, '#randomSeedInput'],
             [/Operations per Worker/, '#operationsPerWorker'],
@@ -5749,6 +5883,11 @@
             }
             const uri = (q('uri')?.value || '').trim();
             if (!uri && !serversReplaceUri()) add('MongoDB URI is required.', q('uri'));
+            if ((document.getElementById('operationMode')?.value || '').trim() === 'replay' && replayRecordingDDL()?.has) {
+                if (document.getElementById('workloadReplayMode')?.value !== 'timed') {
+                    add('This recording includes schema changes (DDL), which replay only in Timed mode: set Replay Mode to Timed.', document.getElementById('workloadReplayMode'));
+                }
+            }
             if ((document.getElementById('operationMode')?.value || '').trim() === 'oplog' && !document.getElementById('oplogWorkloadSelect')?.value) {
                 add('Choose an oplog workload, or import an oplog to create one.', document.getElementById('oplogWorkloadSelect'));
             }
@@ -5986,6 +6125,11 @@
             }
             const recordSource = document.getElementById('recordWorkloadSource');
             if (recordSource) recordSource.addEventListener('change', applyModeVisibility);
+            ['workloadReplayMode', 'workloadReplayOps', 'workloadReplayRecording', 'workloadReplayPath', 'runOnSeveral', 'runOnOne'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) { el.addEventListener('change', updateReplayDDLHint); el.addEventListener('input', updateReplayDDLHint); }
+            });
+            document.getElementById('workloadReplayFile')?.addEventListener('change', e => readUploadedRecordingDDL(e.target));
             setChartDefaults();
             document.getElementById('timeScrubber').addEventListener('input', e => onTimeScrub(e.target.value));
             document.getElementById('workloadDeterministic').addEventListener('change', applyDeterministicRequirements);
@@ -6064,6 +6208,40 @@
                 });
             });
         });
+
+        // Run label helper. The label is kept for the next run, so the hint says
+        // what this run will be saved as and warns when it repeats the last one.
+        const RUN_LABEL_KEY = 'plgm.lastRunLabel';
+        function lastRunLabel() {
+            try { return localStorage.getItem(RUN_LABEL_KEY) || ''; } catch (_) { return ''; }
+        }
+        function rememberRunLabel(label) {
+            try { localStorage.setItem(RUN_LABEL_KEY, label); } catch (_) { /* storage off */ }
+        }
+        function updateRunLabelHint() {
+            const input = document.getElementById('trendRunLabel');
+            const hint = document.getElementById('runLabelHint');
+            if (!input || !hint) return;
+            const label = input.value.trim();
+            const kind = (document.getElementById('loadProfileKind') || {}).value;
+            const sweep = kind === 'sweep';
+            let msg, warn = false;
+            if (!label) {
+                msg = sweep ? 'Optional. Blank names the sweep "Sweep <date and time>".'
+                            : 'Optional. Blank names the run "mongo-<server version>".';
+            } else if (label === lastRunLabel()) {
+                msg = 'Same label as your last run. Change it if this is a new test.';
+                warn = true;
+            } else if (sweep) {
+                msg = `Each level is saved as "${label} - <N> workers".`;
+            } else {
+                msg = `This run is saved as "${label}".`;
+            }
+            hint.textContent = msg;
+            hint.classList.toggle('warn', warn);
+        }
+        document.getElementById('trendRunLabel').addEventListener('input', updateRunLabelHint);
+        document.getElementById('loadProfileKind').addEventListener('change', updateRunLabelHint);
 
         document.getElementById('configForm').addEventListener('submit', function (e) {
             e.preventDefault();
@@ -7867,7 +8045,7 @@
 
         // Settings that differ between the selected stored runs.
         const CMP_SETTINGS = [['mode', 'mode'], ['concurrency', 'workers'], ['duration', 'duration'], ['iterations', 'iterations'], ['documents_count', 'documents'], ['default_workload', 'workload'], ['load_profile', 'load profile'],
-            ['find_percent', 'find %'], ['update_percent', 'update %'], ['insert_percent', 'insert %'], ['delete_percent', 'delete %'], ['aggregate_percent', 'aggregate %'], ['deterministic', 'deterministic'], ['replay_mode', 'replay mode'], ['access_pattern', 'access pattern', 'uniform']];
+            ['find_percent', 'find %'], ['update_percent', 'update %'], ['insert_percent', 'insert %'], ['delete_percent', 'delete %'], ['aggregate_percent', 'aggregate %'], ['deterministic', 'deterministic'], ['replay_mode', 'replay mode'], ['access_pattern', 'access pattern', 'uniform'], ['ddl_workload', 'DDL', 'off']];
         function cmpDifferences(runIds) {
             const cfgs = runIds.map(id => { const snap = cmp.cache.get(id); return snap && snap.config ? { id, label: (snap.label || id), cfg: snap.config } : null; }).filter(Boolean);
             if (cfgs.length < 2) return '';
@@ -8232,6 +8410,42 @@
                 return;
             }
             body.innerHTML = `<div><strong id="keyAgeShares">${escHtml(keyAgeShares(ka))}</strong></div><div>${Number(ka.picked).toLocaleString()} keys picked</div>`;
+            card.style.display = '';
+        }
+
+        // Durations of the DDL rows arrive in nanoseconds.
+        function fmtDDLNs(ns) {
+            const n = Number(ns || 0);
+            if (n <= 0) return '-';
+            if (n >= 1e9) return (n / 1e9).toFixed(2) + 's';
+            if (n >= 1e6) return (n / 1e6).toFixed(1) + 'ms';
+            return (n / 1e3).toFixed(0) + '\u00b5s';
+        }
+        function ddlLatencyChange(r) {
+            const d = r.during || {}, o = r.outside || {};
+            if (!d.ops || !o.ops) return 'n/a';
+            if (!o.p99_ms) return d.p99_ms ? 'n/a' : '0%';
+            const pct = Math.round((d.p99_ms - o.p99_ms) / o.p99_ms * 100);
+            return (pct > 0 ? '+' : '') + pct + '%';
+        }
+        function renderDDLDashboard(d) {
+            const card = document.getElementById('ddlDashCard');
+            if (!card) return;
+            if (!d) { card.style.display = 'none'; return; }
+            const parts = [ddlHistoryText(d)];
+            if (d.busy_sec) {
+                const pct = Number(d.share_pct || 0);
+                parts.push(`DDL running ${Number(d.busy_sec).toFixed(1)}s (${pct > 0 && pct < 0.5 ? '<1' : Math.round(pct)}% of the workload time)`);
+            }
+            document.getElementById('ddlDashSummary').textContent = parts.join(' · ');
+            const ms = (st, v) => (st && st.ops ? Number(v || 0).toFixed(2) : '-');
+            document.querySelector('#ddlDashStatements tbody').innerHTML = (d.rows || []).map(r =>
+                `<tr><td>${escHtml(r.label)}${r.first_error ? `<div class="history-sub">First error: ${escHtml(r.first_error)}</div>` : ''}</td><td>${escHtml(r.operation)}</td><td>${Number(r.runs || 0)}</td><td>${Number(r.errors || 0)}</td><td>${Number(r.skipped || 0)}</td><td>${r.runs ? fmtDDLNs(r.p50_ns) : '-'}</td><td>${r.runs ? fmtDDLNs(r.max_ns) : '-'}</td><td>${fmtDDLNs(r.max_pause_ns)}</td></tr>`).join('')
+                || '<tr><td colspan="8">No statement has run yet.</td></tr>';
+            const lat = d.latency || [];
+            document.getElementById('ddlDashLatency').closest('.replay-table-wrap').style.display = lat.length ? '' : 'none';
+            document.querySelector('#ddlDashLatency tbody').innerHTML = lat.map(r =>
+                `<tr><td>${escHtml(r.op)}</td><td>${Number(r.during?.ops || 0).toLocaleString()}</td><td>${ms(r.during, r.during?.p95_ms)}</td><td>${ms(r.during, r.during?.p99_ms)}</td><td>${Number(r.outside?.ops || 0).toLocaleString()}</td><td>${ms(r.outside, r.outside?.p95_ms)}</td><td>${ms(r.outside, r.outside?.p99_ms)}</td><td>${escHtml(ddlLatencyChange(r))}</td></tr>`).join('');
             card.style.display = '';
         }
 
@@ -10051,6 +10265,8 @@
                 .then(data => {
                     if (!data || data.status === 'attached') return;
                     if (data.status === 'started') {
+                        rememberRunLabel(String(formData.get('trend_run_label') || '').trim());
+                        updateRunLabelHint();
                         openLiveDashboard(targetSecondsFromParts(
                             formData.get('duration'),
                             formData.get('iterations'),
@@ -10095,7 +10311,8 @@
             let color = colors.amethyst;
             if (text === 'Wait') color = colors.sunrise;
             else if (text === 'Exec Start' || text.startsWith('Workers ')) color = colors.sky;
-            else if (text === 'Failed' || text.startsWith('Stopped') || text.startsWith('No samples')) color = colors.red;
+            else if (text === 'Failed' || text.startsWith('Stopped') || text.startsWith('No samples') || text.startsWith('DDL failed')) color = colors.red;
+            else if (text.startsWith('DDL ')) color = colors.pink;
             else if (text === 'Finished' || text.startsWith('All ') || text.startsWith('Planned ops')) color = colors.forest;
             return { text, color };
         }
@@ -10166,6 +10383,7 @@
         function applyLiveStats(stats) {
                         if (!historicalView && handleSweepStats(stats)) return;
                         renderKeyAges(stats.keyAges, (stats.targets || []).filter(t => t.keyAges).map(t => ({ label: t.label, key_ages: t.keyAges })));
+                        renderDDLDashboard(stats.ddl);
                         if (!historicalView) setRunModeLock(!!stats.isRunning || !!(stats.sweep && stats.sweep.active));
                         if (stats.lastError && stats.lastError !== lastRuntimeErrorShown) {
                             lastRuntimeErrorShown = stats.lastError;
@@ -10322,6 +10540,7 @@
                                 configuration: lastFormData ? Object.fromEntries(lastFormData.entries()) : {}
                             };
                             if (stats.oplogWorkload) finalReportData.oplog_workload = stats.oplogWorkload;
+                            if (stats.ddl) finalReportData.ddl = stats.ddl;
                             if (finalReportData.configuration.password) {
                                 finalReportData.configuration.password = "********";
                             }
@@ -10474,6 +10693,118 @@
             if (e.target && ['duration', 'iterations', 'interval_delay', 'trend_history_runs'].includes(e.target.name)) updateSweepSummary();
         });
 
+        // Schema Changes (DDL): DDL definitions from the library, and the
+        // settings shown while the card is on.
+        let ddlDefinitions = [];
+        async function loadDDLDefinitions() {
+            const sel = document.getElementById('ddlDefinition');
+            if (!sel) return;
+            const keep = sel.value;
+            try {
+                const payload = await apiJSON('/api/ddl-definitions');
+                ddlDefinitions = Array.isArray(payload.definitions) ? payload.definitions : [];
+            } catch (e) {
+                ddlDefinitions = [];
+            }
+            sel.innerHTML = '';
+            const prompt = document.createElement('option');
+            prompt.value = '';
+            prompt.textContent = ddlDefinitions.length ? 'Choose a DDL definition' : 'No DDL definition in the library';
+            sel.appendChild(prompt);
+            ddlDefinitions.forEach(d => {
+                const o = document.createElement('option');
+                o.value = d.id;
+                o.textContent = d.name || d.id;
+                sel.appendChild(o);
+            });
+            if (keep && ddlDefinitions.some(d => d.id === keep)) sel.value = keep;
+            await onDDLDefinitionChange();
+        }
+        function ddlStatementSummary(content) {
+            let defs;
+            try {
+                const parsed = JSON.parse(content);
+                defs = Array.isArray(parsed) ? parsed : (parsed.ddl || []);
+            } catch (e) {
+                return '';
+            }
+            const counts = new Map();
+            defs.forEach(d => counts.set(d.operation, (counts.get(d.operation) || 0) + 1));
+            const parts = [...counts].map(([op, n]) => n > 1 ? `${op} \u00d7${n}` : op);
+            const renames = defs.some(d => d.operation === 'renameCollection') ? ' Renames workload collections: see Renames below.' : '';
+            return `${defs.length} statement${defs.length === 1 ? '' : 's'}: ${parts.join(', ')}.${renames}`;
+        }
+        async function onDDLDefinitionChange() {
+            const sel = document.getElementById('ddlDefinition');
+            const out = document.getElementById('ddlDefinitionSummary');
+            if (!sel || !out) return;
+            const id = sel.value;
+            if (!id) {
+                out.textContent = ddlDefinitions.length ? '' : 'Add a DDL file to the library to use it here.';
+                return;
+            }
+            try {
+                const def = await apiJSON('/api/ddl-definitions/' + encodeURIComponent(id));
+                if (sel.value === id) out.textContent = ddlStatementSummary(def.content || '');
+            } catch (e) {
+                out.textContent = e.message || String(e);
+            }
+        }
+        async function uploadDDLDefinition(input) {
+            const status = document.getElementById('ddlUploadStatus');
+            const file = input && input.files ? input.files[0] : null;
+            if (!file) return;
+            const fd = new FormData();
+            fd.append('file', file);
+            fd.append('name', file.name.replace(/\.[^.]+$/, ''));
+            if (status) status.textContent = 'Checking and saving to the library...';
+            try {
+                const def = await apiJSON('/api/ddl-definitions/upload', { method: 'POST', body: fd });
+                input.value = '';
+                await loadDDLDefinitions();
+                const sel = document.getElementById('ddlDefinition');
+                sel.value = def.id;
+                await onDDLDefinitionChange();
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+                if (status) status.textContent = `Saved "${def.name}" to the library and selected it.`;
+            } catch (e) {
+                input.value = '';
+                if (status) status.textContent = `Not saved: ${e.message || e}`;
+            }
+        }
+        function onDDLToggle() {
+            const on = !!document.getElementById('ddlEnabled')?.checked;
+            const fields = document.getElementById('ddlFields');
+            if (fields) fields.hidden = !on;
+            if (on && !ddlDefinitions.length) loadDDLDefinitions();
+        }
+        function onDDLScheduleChange() {
+            const kind = document.getElementById('ddlSchedule')?.value || 'interval';
+            document.querySelectorAll('[data-ddl-schedule]').forEach(el => { el.hidden = el.dataset.ddlSchedule !== kind; });
+        }
+        // Fills the card from a server configuration's DDLWorkload (absent: off, defaults).
+        function applyDDLConfig(d) {
+            const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+            d = d || {};
+            document.getElementById('ddlEnabled').checked = !!d.Enabled;
+            set('ddlSchedule', d.Schedule === 'count' ? 'count' : 'interval');
+            set('ddlInterval', d.Interval || '60s');
+            set('ddlJitter', d.Jitter || '0s');
+            set('ddlCount', d.Count || 0);
+            set('ddlStartAfter', d.StartAfter || '30s');
+            set('ddlStopBefore', d.StopBefore || '30s');
+            set('ddlOrder', d.Order === 'random' ? 'random' : 'sequential');
+            set('ddlMaxConcurrent', d.MaxConcurrent || 1);
+            set('ddlTimeout', d.Timeout || '30m');
+            set('ddlOnError', d.OnError === 'stop' ? 'stop' : 'continue');
+            set('ddlAtEnd', d.AtEnd === 'abandon' ? 'abandon' : 'wait');
+            set('ddlRenameMode', d.RenameMode === 'live' ? 'live' : 'coordinated');
+            document.getElementById('ddlCleanup').checked = d.Cleanup !== false;
+            document.getElementById('ddlRecoverRenames').checked = !!d.RecoverRenames;
+            onDDLScheduleChange();
+            onDDLToggle();
+        }
+
         function onAccessPatternKindChange() {
             const kind = (document.getElementById('accessPatternKind') || {}).value || 'uniform';
             document.querySelectorAll('.ap-group').forEach(g => {
@@ -10623,6 +10954,8 @@
             setSavedSettingsStatus(`Loaded the settings saved ${when || name}. Passwords are not saved${snap.credentials_removed ? ' (a password in a URI was left out)' : ''}: enter them before launching if the server needs them.`);
         }
         async function applySavedSettings(snap) {
+            // The DDL definition list must be loaded for its saved choice to apply.
+            await loadDDLDefinitions();
             const form = document.getElementById('configForm');
             const f = snap && snap.fields ? snap.fields : {};
             if (typeof f.operation_mode === 'string' && f.operation_mode) selectMode(f.operation_mode);
@@ -10662,6 +10995,16 @@
             const fd = new FormData(form);
             if (fd.get('save_settings') === 'true') fd.set('settings_snapshot', JSON.stringify(settingsSnapshot()));
             const mode = String(fd.get('operation_mode') || '').trim();
+            // Schema Changes (DDL): generic, custom, and oplog runs only. The
+            // checkboxes are always sent, so an unchecked box means off.
+            const ddlOn = (!mode || mode === 'generic' || mode === 'custom' || mode === 'record' || mode === 'oplog') && fd.get('ddl_enabled') === 'true';
+            fd.set('ddl_enabled', ddlOn ? 'true' : 'false');
+            if (ddlOn) {
+                fd.set('ddl_cleanup', document.getElementById('ddlCleanup')?.checked ? 'true' : 'false');
+                fd.set('ddl_recover_renames', document.getElementById('ddlRecoverRenames')?.checked ? 'true' : 'false');
+            } else {
+                fd.delete('ddl_definition_id');
+            }
             if (!mode) return fd;
             const source = fd.get('record_workload_source') || 'generic';
             const setBool = (name, on) => fd.set(name, on ? 'true' : 'false');
@@ -10785,6 +11128,7 @@
             document.querySelector('[name="trend_max_age_days"]').value = (cfg.TrendMaxAgeDays !== undefined && cfg.TrendMaxAgeDays !== null) ? cfg.TrendMaxAgeDays : 30;
             document.querySelector('[name="trend_default_comparison"]').value = cfg.TrendDefaultComparison === 'pinned' ? 'pinned' : 'previous';
             document.querySelector('[name="trend_run_label"]').value = cfg.TrendRunLabel || '';
+            updateRunLabelHint();
             document.querySelector('[name="trend_baseline_store"]').value = cfg.TrendBaselineStore || '';
             document.getElementById('trendStoreQueryValues').checked = !!cfg.InsightsTrendStoreQueryValues;
             document.querySelector('[name="sharding_mode"]').value = cfg.ShardingMode || 'auto';
@@ -10798,6 +11142,7 @@
             document.getElementById('workloadReplayEnabled').value = cfg.WorkloadReplayEnabled ? 'true' : 'false';
             document.getElementById('workloadReplayPath').value = cfg.WorkloadReplayPath || '';
             document.getElementById('workloadReplayMode').value = cfg.WorkloadReplayMode === 'timed' ? 'timed' : 'per_worker';
+            updateReplayDDLHint();
             document.getElementById('workloadReplayAllowMismatch').value = cfg.WorkloadReplayAllowMismatch ? 'true' : 'false';
             document.getElementById('operationsPerWorker').value = cfg.OperationsPerWorker || 0;
             document.getElementById('workloadDeterministic').checked = !!cfg.WorkloadDeterministic;
@@ -10812,6 +11157,7 @@
             document.getElementById('workloadReplayTargetsMode').value = cfg.WorkloadReplayTargetsMode === 'concurrent' ? 'concurrent' : 'sequential';
             document.getElementById('workloadDataFingerprint').value = ['counts', 'dbhash'].includes(cfg.WorkloadDataFingerprint) ? cfg.WorkloadDataFingerprint : 'off';
             setReplayTargetRows(cfg.WorkloadReplayTargets);
+            applyDDLConfig(cfg.DDLWorkload);
 
             if (cfg.RawInjector) {
                 document.getElementById('rawEnable').checked = cfg.RawInjector.Enabled;
@@ -11009,8 +11355,45 @@
             if (del) del.disabled = !wl;
             renderOplogSummary(wl);
             if (wl) applyOplogSettings(wl.settings || {});
+            applyOplogDDL(wl);
             const sel = document.getElementById('oplogWorkloadSelect');
             if (sel && wl && sel.dataset.errorFor) onFieldEdited({ target: sel });
+            updateEffectiveSummary();
+        }
+        // A workload made with its schema changes turns on Schema Changes (DDL)
+        // with its DDL definition, each statement once in oplog order. This is
+        // done once per chosen workload, so later edits of the card stay; the
+        // card is turned off again when another workload is chosen and the
+        // card still holds the earlier workload's definition.
+        let oplogDDLApplied = { workload: '', definition: '' };
+        async function applyOplogDDL(wl) {
+            const box = document.getElementById('ddlEnabled');
+            const sel = document.getElementById('ddlDefinition');
+            if (!box || !sel) return;
+            const id = wl ? wl.id : '';
+            if (id === oplogDDLApplied.workload) return;
+            const earlier = oplogDDLApplied.definition;
+            oplogDDLApplied = { workload: id, definition: '' };
+            if (!wl || !wl.ddl_definition_id) {
+                if (earlier && box.checked && sel.value === earlier) {
+                    box.checked = false;
+                    onDDLToggle();
+                }
+                return;
+            }
+            oplogDDLApplied.definition = wl.ddl_definition_id;
+            box.checked = true;
+            onDDLToggle();
+            await loadDDLDefinitions();
+            sel.value = wl.ddl_definition_id;
+            const set = (elId, v) => { const el = document.getElementById(elId); if (el) el.value = v; };
+            set('ddlSchedule', 'count');
+            set('ddlCount', wl.ddl_statements || 1);
+            set('ddlOrder', 'sequential');
+            set('ddlStartAfter', '10s');
+            set('ddlStopBefore', '10s');
+            onDDLScheduleChange();
+            await onDDLDefinitionChange();
             updateEffectiveSummary();
         }
         // Fills the mix and seeding settings from the workload; they stay editable.
@@ -11060,13 +11443,17 @@
             if (st.use_transactions) mix.push(`Transactions ${st.transaction_percent || 0}% (1 to ${st.max_transaction_ops} operations each)`);
             const ddl = Object.entries(rep.ddl_not_used || {}).sort(([a], [b]) => a.localeCompare(b));
             const indexes = nss.reduce((a, n) => a + (n.indexes || []).length, 0);
+            const rd = rep.ddl;
+            const ddlRow = rd
+                ? `<dt>Schema changes</dt><dd>${wl.ddl_statements ? `${fmtCount(wl.ddl_statements)} statement${wl.ddl_statements === 1 ? '' : 's'} in the DDL definition "${escHtml(wl.name)} (DDL)", run once each in oplog order during the workload (Schema Changes (DDL) card).` : 'None the DDL workload can repeat.'}${rd.refused_total ? `<div class="history-sub">Not run (${fmtCount(rd.refused_total)}): ${escHtml((rd.refused || []).map(x => `${x.command} on ${x.namespace}: ${x.reason}`).join('; '))}${rd.refused_total > (rd.refused || []).length ? '; ...' : ''}</div>` : ''}${(rd.options_not_kept || []).length ? `<div class="history-sub">Options not kept: ${escHtml(rd.options_not_kept.join('; '))}</div>` : ''}</dd>`
+                : `<dt>Not used from the oplog</dt><dd><div class="oplog-chips"><span class="status-chip">DDL not used</span>${ddl.length ? escHtml(ddl.map(([k, v]) => `${k} ${fmtCount(v)}`).join(' · ')) : 'none in these namespaces'}</div><div class="history-sub">Schema changes in the oplog are not run. Indexes from the oplog are created with the collections. To run schema changes with this workload, turn on Schema Changes (DDL) and choose a DDL file.</div></dd>`;
             const skipped = Object.entries(rep.skipped_by_reason || {}).sort(([a], [b]) => a.localeCompare(b));
             body.innerHTML = `
                 <dl class="rr-facts">
                     <dt>Source</dt><dd>${escHtml((wl.files || []).join(', '))} · ${fmtCount(rep.entries)} entries, ${fmtCount(rep.operations)} operations</dd>
                     <dt>Mix</dt><dd>${escHtml(mix.join(' · '))}. No reads: an oplog holds writes only.</dd>
                     <dt>Applied during setup</dt><dd>${indexes} index${indexes === 1 ? '' : 'es'}, created with the collections before the timed run.</dd>
-                    <dt>Not used from the oplog</dt><dd><div class="oplog-chips"><span class="status-chip">DDL not used</span>${ddl.length ? escHtml(ddl.map(([k, v]) => `${k} ${fmtCount(v)}`).join(' · ')) : 'none in these namespaces'}</div><div class="history-sub">Schema changes in the oplog are not run. Indexes from the oplog are created with the collections.</div></dd>
+                    ${ddlRow}
                     <dt>Data handling</dt><dd>No customer values are stored. Field names, types, and query shapes come from the oplog; values are generated.</dd>
                 </dl>
                 <div><h5>Collections</h5><div class="oplog-table-wrap"><table class="run-history-table"><thead><tr><th scope="col">Collection</th><th scope="col" class="num">Share</th><th scope="col" class="num">Inserts</th><th scope="col" class="num">Updates</th><th scope="col" class="num">Deletes</th><th scope="col" class="num">Seeded</th><th scope="col" class="num">Indexes</th></tr></thead><tbody>${colRows}</tbody></table></div></div>
@@ -11151,6 +11538,7 @@
             fd.append('name', (document.getElementById('oplogWorkloadName')?.value || '').trim());
             const idx = document.getElementById('oplogIndexFile')?.files?.[0];
             if (idx) fd.append('index_file', idx, idx.name);
+            if (document.getElementById('oplogDDL')?.checked) fd.append('ddl', 'true');
             const btn = document.getElementById('oplogCreateBtn');
             if (btn) btn.setAttribute('aria-busy', 'true');
             setOplogStatus('oplogCreateStatus', 'Creating the workload...', 'loading');
@@ -11170,6 +11558,8 @@
             oplogScan = null;
             document.getElementById('oplogNamespaces').hidden = true;
             ['oplogFiles', 'oplogIndexFile', 'oplogWorkloadName'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+            const ddlBox = document.getElementById('oplogDDL');
+            if (ddlBox) ddlBox.checked = false;
             setOplogStatus('oplogScanStatus', '', '');
             setOplogStatus('oplogCreateStatus', `Created "${wl.name}" and selected it for this run.`, '');
             setOplogSource('saved');
@@ -11318,6 +11708,7 @@
                 ['Execution / Runtime Tuning', 'generic,custom,record,oplog', 'expert', 'execution'],
                 ['Workload Control', 'generic,custom,record,raw,oplog', 'basic', 'execution'],
                 ['Client Pacing & Access Pattern', 'generic,custom,record,oplog', 'advanced', 'execution'],
+                ['Schema Changes (DDL)', 'generic,custom,record,oplog', 'advanced', 'execution'],
                 ['Sharding Strategy', 'generic,custom,record,replay,oplog', 'expert', 'execution'],
                 ['Reproducible Workload (Record & Replay)', 'record,replay', 'basic', 'reproducibility'],
                 ['Seed & Deterministic', 'generic,custom,record,oplog', 'advanced', 'reproducibility'],
@@ -11435,6 +11826,11 @@
                 parts.push(file || path || 'recording required');
             }
             if (document.getElementById('workloadDeterministic')?.checked && mode !== 'replay' && mode !== 'raw') parts.push('deterministic traffic on');
+            if (document.getElementById('ddlEnabled')?.checked && (mode === 'generic' || mode === 'custom' || mode === 'record' || mode === 'oplog')) {
+                const sel = document.getElementById('ddlDefinition');
+                const name = sel && sel.value ? (sel.options[sel.selectedIndex]?.textContent || '') : '';
+                parts.push(name ? `DDL from ${name}` : 'DDL definition required');
+            }
             if (targets.length && !targetsSent && runOnSeveral() && serverChoiceShown(effectiveReproSettings())) parts.push('replay targets not used');
             el.textContent = parts.join(' · ');
         }
@@ -11689,6 +12085,21 @@
             });
         }
 
+        // One line on a stored run's DDL: statements, errors, renames, strays.
+        function ddlHistoryText(d) {
+            const n = Number(d.statements || 0);
+            const parts = [`${n} DDL statement${n === 1 ? '' : 's'}`];
+            if (d.definition) parts[0] += ` from ${d.definition}`;
+            parts.push(`${Number(d.errors || 0)} failed`);
+            if (d.renames) parts.push(`${Number(d.renames)} rename${d.renames === 1 ? '' : 's'}`);
+            if (d.skipped) parts.push(`${Number(d.skipped)} skipped`);
+            if (d.strays) parts.push(`${Number(d.strays)} stray collection${d.strays === 1 ? '' : 's'} (${Number(d.stray_documents || 0).toLocaleString()} documents)`);
+            if (d.cleanup_errors) parts.push(`${Number(d.cleanup_errors)} cleanup error${d.cleanup_errors === 1 ? '' : 's'}`);
+            const total = (d.latency || []).find(r => r.op === 'total');
+            if (total && total.during?.ops && total.outside?.ops) parts.push(`p99 ${ddlLatencyChange(total)} during DDL`);
+            return parts.join(' · ');
+        }
+
         function runHistoryRow(run) {
             const when = run.started_at ? new Date(run.started_at).toLocaleString() : '—';
             const dur = run.duration_sec == null ? '—' : formatTime(run.duration_sec);
@@ -11698,6 +12109,7 @@
             const keyAges = perServer.length
                 ? perServer.map(s => `<div class="history-sub">Keys on ${escHtml(s.label)}: ${escHtml(keyAgeShares(s.key_ages))}</div>`).join('')
                 : (run.key_ages && run.key_ages.picked ? `<div class="history-sub">Keys: ${escHtml(keyAgeShares(run.key_ages))}</div>` : '');
+            const ddl = run.ddl ? `<div class="history-sub" title="${escHtml(run.ddl.settings || '')}">${escHtml(ddlHistoryText(run.ddl))}</div>` : '';
             const status = (run.status || 'unknown') + (run.outdated ? ' · outdated' : '') + (run.pinned ? ' · pinned' : '');
             const broken = run.status === 'damaged' || run.status === 'unsupported';
             const statusClass = (broken || run.status === 'failed') ? 'status-bad' : (run.outdated ? 'status-warn' : (run.status === 'completed' ? 'status-ok' : ''));
@@ -11707,7 +12119,7 @@
                 + `<a class="btn btn-flat btn-small" href="${reportURL}?download=1" download="plgm-report-${escHtml(run.id)}.html">Download<span class="sr-only"> HTML report</span></a>`;
             const cmpBtn = broken ? '' : `<button type="button" class="btn btn-flat btn-small" onclick="compareFromHistory('${escHtml(run.id)}'${run.sweep ? `, '${escHtml(run.sweep.id)}'` : ''})" title="${run.sweep ? 'Open Compare Runs with every run of this sweep selected, and the sweep results table' : 'Open this run on the Compare Runs tab'}">${run.sweep ? 'Compare sweep' : 'Compare'}</button>`;
             const pin = broken ? '' : `<button type="button" class="btn btn-flat btn-small" onclick="pinHistoricalRun('${escHtml(run.id)}', ${run.pinned ? 'false' : 'true'})">${run.pinned ? 'Unpin' : 'Pin'}</button>`;
-            return `<tr><td data-label="Run"><strong>${escHtml(run.label || run.id)}</strong><div class="history-sub">${escHtml(run.id)}</div>${run.sweep ? `<div class="history-sub">Sweep run ${Number(run.sweep.level)} of ${Number(run.sweep.levels)} · ${Number(run.sweep.workers)} workers</div>` : ''}</td><td data-label="When">${escHtml(when)}<div class="history-sub">${escHtml(dur)}</div></td><td data-label="Mode">${escHtml(runModeNames[run.mode] || run.mode || '—')}</td><td data-label="Status"><span class="status-chip ${statusClass}">${escHtml(status)}</span>${run.error ? `<div class="history-sub">${escHtml(run.error)}</div>` : ''}</td><td data-label="Summary">${escHtml(ops)}<div class="history-sub">${escHtml(lat)}</div>${keyAges}</td><td data-label="Actions"><div class="history-actions">${open}${cmpBtn}${report}${pin}</div></td></tr>`;
+            return `<tr><td data-label="Run"><strong>${escHtml(run.label || run.id)}</strong><div class="history-sub">${escHtml(run.id)}</div>${run.sweep ? `<div class="history-sub">Sweep run ${Number(run.sweep.level)} of ${Number(run.sweep.levels)} · ${Number(run.sweep.workers)} workers</div>` : ''}</td><td data-label="When">${escHtml(when)}<div class="history-sub">${escHtml(dur)}</div></td><td data-label="Mode">${escHtml(runModeNames[run.mode] || run.mode || '—')}</td><td data-label="Status"><span class="status-chip ${statusClass}">${escHtml(status)}</span>${run.error ? `<div class="history-sub">${escHtml(run.error)}</div>` : ''}</td><td data-label="Summary">${escHtml(ops)}<div class="history-sub">${escHtml(lat)}</div>${keyAges}${ddl}</td><td data-label="Actions"><div class="history-actions">${open}${cmpBtn}${report}${pin}</div></td></tr>`;
         }
 
         function pinHistoricalRun(id, pinned) {

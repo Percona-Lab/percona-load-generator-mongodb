@@ -68,6 +68,12 @@ func (c *collector) build(opts Options) (*Result, error) {
 	}
 	sort.Strings(names)
 	var inserts, updates, deletes uint64
+	builders := map[string]*builder{}
+	var built map[string]map[string]bool
+	if opts.DDL {
+		built = c.ddlBuiltIndexes()
+		rep.Note = DDLNote
+	}
 	for _, ns := range names {
 		a := c.ns[ns]
 		if a.sum.Operations() == 0 {
@@ -79,7 +85,20 @@ func (c *collector) build(opts Options) (*Result, error) {
 
 		nr := NamespaceReport{NamespaceSummary: a.sum, Indexes: []IndexReport{}}
 		nr.SpanSeconds = span(a.sum.first, a.sum.last)
-		indexes := b.indexes(a.indexes, opts.IndexSpecs[ns], &nr)
+		builders[ns] = b
+		raw, given := a.indexes, opts.IndexSpecs[ns]
+		if opts.DDL {
+			// The run starts as the oplog does: indexes the oplog builds
+			// are built by the DDL file during the run.
+			raw, given = nil, nil
+			for _, g := range opts.IndexSpecs[ns] {
+				if name, _ := g.Spec.Lookup("name").StringValueOK(); !built[ns][name] {
+					given = append(given, g)
+				}
+			}
+			c.markDDLIndexes(b)
+		}
+		indexes := b.indexes(raw, given, &nr)
 		col := config.CollectionDefinition{DatabaseName: db, Name: coll, Fields: b.fields(a.tree.root, ""), Indexes: indexes}
 		seed := uint64(0)
 		if a.sum.Updates+a.sum.Deletes > 0 {
@@ -129,6 +148,9 @@ func (c *collector) build(opts Options) (*Result, error) {
 	}
 	if err := config.NormalizeAndValidateQueries(res.Queries); err != nil {
 		return nil, fmt.Errorf("derived query definitions: %w", err)
+	}
+	if opts.DDL {
+		res.DDL, rep.DDL = c.buildDDL(builders, res.Collections)
 	}
 	return res, nil
 }

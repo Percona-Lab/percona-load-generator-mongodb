@@ -93,7 +93,7 @@ If the lines differ, check **Settings that differ** first. If it says the settin
 
 You want to compare two MongoDB versions, and the servers can't be tested at the same time.
 
-1. Run your workload on server A. Give it a label first (**Advanced > Trends & history > Run label**, for example `mongo-7.0`).
+1. Run your workload on server A. Give it a label first: type it in **Run label**, next to **Launch Workload** (for example `mongo-7.0`).
 2. Run the same workload on server B (`mongo-8.0`). Use **Deterministic traffic** with the same **Random Seed** on both, so both servers get the same operations. See [Record and Replay](./record-and-replay.md#deterministic-generated-traffic).
 3. Open **Compare Runs**. The two runs are selected. The lines have different colors (different servers) and different styles (different runs).
 4. Read **Throughput** for the rate and **Tail latency** for the slow operations.

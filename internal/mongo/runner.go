@@ -58,6 +58,9 @@ type workloadConfig struct {
 	primaryFilterField string
 	collector          *stats.Collector
 	recordPool         *RecordPool
+	// ddl runs ddl_workload statements and resolves renamed collections;
+	// nil when the run has no DDL.
+	ddl *ddlRuntime
 
 	// schedule shapes how many workers are active over the run. activeTarget and
 	// activeCount are shared atomics: the profile controller publishes the target
@@ -579,6 +582,9 @@ func runTransaction(ctx context.Context, id int, wCfg workloadConfig, rng *rand.
 		return false
 	}
 	defer session.EndSession(ctx)
+	// A transaction can touch any collection: it holds every rename gate.
+	release := wCfg.ddl.enterAll()
+	defer release()
 	recording := wCfg.recorder.Active()
 	recorded := bson.A{}
 	if recording {
@@ -684,7 +690,9 @@ func independentWorker(ctx context.Context, id int, wg *sync.WaitGroup, wCfg wor
 	var patchKey string
 	isOptimized := false
 
-	if len(wCfg.collections) > 0 && fastPathAllowed(wCfg.collections[0]) {
+	// The fast path's prebuilt commands carry the collection name, so a
+	// collection the DDL file renames always takes the standard path.
+	if len(wCfg.collections) > 0 && fastPathAllowed(wCfg.collections[0]) && !wCfg.ddl.renames(wCfg.collections[0]) {
 		col := wCfg.collections[0]
 		batches, key, err := prepareGenericBatchPool(col, wCfg.appConfig, wCfg.appConfig.InsertBatchSize, 20)
 		if err != nil {
@@ -880,7 +888,7 @@ func independentWorker(ctx context.Context, id int, wg *sync.WaitGroup, wCfg wor
 				req.docs = withDocumentIDs(insertManyDocs)
 			}
 		}
-		ok, opID := executeStandard(dbOpCtx, wCfg, &req, start, out)
+		ok, opID := executeGated(dbOpCtx, wCfg, &req, start, out)
 		if recording {
 			recordOp(wCfg, workloadrec.Entry{Worker: id, NS: ns, Op: opType, OK: ok, Existing: usedExisting, Query: recordQueryRef(q, opID), Shape: recordShapeRef(opID), Command: standardCommand(&req), Outcome: out}, start)
 		}
@@ -1467,6 +1475,19 @@ func RunWorkload(ctx context.Context, db *mongo.Database, collections []config.C
 		defer closeOutcomes()
 	}
 
+	if cfg.DDLEnabled() {
+		if err := config.ValidateDDLWorkload(cfg); err != nil {
+			return err
+		}
+		if defs := ddlDefinitionsFrom(ctx); len(defs) > 0 {
+			ddl, err := newDDLRuntime(ctx, db.Client(), defs, cfg, collections, collector)
+			if err != nil {
+				return err
+			}
+			wCfg.ddl = ddl
+		}
+	}
+
 	if !cfg.WorkloadRecordEnabled {
 		return runContinuousWorkloadFn(ctx, wCfg)
 	}
@@ -1475,6 +1496,9 @@ func RunWorkload(ctx context.Context, db *mongo.Database, collections []config.C
 		return fmt.Errorf("workload recording: %w", err)
 	}
 	wCfg.recorder = rec
+	if wCfg.ddl != nil {
+		wCfg.ddl.recorder = rec
+	}
 	err = runContinuousWorkloadFn(ctx, wCfg)
 	done()
 	return err
@@ -1562,6 +1586,11 @@ func runContinuousWorkload(ctx context.Context, wCfg workloadConfig) error {
 
 	workloadCtx, cancel := context.WithTimeout(ctx, wCfg.duration)
 	defer cancel()
+	if wCfg.ddl != nil {
+		wCfg.ddl.run(workloadCtx, wCfg.duration, cancel)
+		// Also on a panic: collections renamed mid-run go back.
+		defer wCfg.ddl.finish()
+	}
 
 	var panicMu sync.Mutex
 	var panicErr error
@@ -1689,6 +1718,12 @@ func runContinuousWorkload(ctx context.Context, wCfg workloadConfig) error {
 		wCfg.collector.MarkWorkloadEnd()
 	}
 	close(monitorDone)
+	// Workers are done: finish the DDL (pending reverts, renames back,
+	// cleanup) before the summary, which lists it.
+	wCfg.ddl.finish()
+	if err := wCfg.ddl.Err(); err != nil {
+		return err
+	}
 	if wCfg.det != nil {
 		wCfg.det.traffic.finishIteration(wCfg.det.iteration, wCfg.collector, timedOut)
 	}

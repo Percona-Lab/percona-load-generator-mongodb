@@ -277,3 +277,78 @@ test('Completed Runs names the task of each run', async () => {
     assert.deepEqual(modes, ['Oplog workload', 'Custom workload']);
 });
 
+
+test('a workload made with its schema changes turns on Schema Changes (DDL) with its definition, once, and any DDL file can run instead', async () => {
+    const data = readFixture('oplog.json');
+    const plain = data.workload;
+    const withDDL = { ...plain, id: 'wl-ddl', name: 'Shop DDL', ddl_definition_id: 'ddl-1', ddl_statements: 6,
+        report: { ...plain.report, ddl: { written: 6, refused_total: 1, refused: [{ command: 'drop', namespace: 'shop.tmp2', reason: 'dropCollection only drops collections this DDL workload creates' }], options_not_kept: ['oplog createIndex shop.orders total_partial_range: partialFilterExpression'] } } };
+    const posts = [];
+    const p = await loadPage(fixture('trends'), {
+        '/api/config': async () => ({ body: { URI: 'mongodb://fixture', Duration: '60s' } }),
+        '/api/oplog/scan': async () => ({ body: data.scan }),
+        '/api/oplog/workloads': async (url, init) => {
+            if ((init.method || 'GET') === 'GET') return { body: { workloads: [withDDL, plain] } };
+            posts.push([...init.body.entries()].map(([k, v]) => [k, typeof v === 'string' ? v : v.name]));
+            return { body: { workload: withDDL } };
+        },
+        '/api/ddl-definitions/ddl-1': async () => ({ body: { id: 'ddl-1', name: 'Shop DDL (DDL)', content: '[{"operation":"createIndex"},{"operation":"renameCollection"}]' } }),
+        '/api/ddl-definitions/own': async () => ({ body: { id: 'own', name: 'own', content: '[{"operation":"collMod"}]' } }),
+        '/api/ddl-definitions': async () => ({ body: { definitions: [{ id: 'ddl-1', name: 'Shop DDL (DDL)' }, { id: 'own', name: 'own' }] } }),
+    });
+    const { w, doc, errors } = p;
+    await settle();
+    w.HTMLElement.prototype.scrollIntoView = () => {};
+    w.selectMode('oplog');
+    await settle(); await settle();
+    const box = doc.getElementById('ddlEnabled');
+    const sel = doc.getElementById('ddlDefinition');
+    assert.equal(doc.getElementById('oplogWorkloadSelect').value, 'wl-ddl');
+    assert.equal(box.checked, true, 'the workload brings its schema changes');
+    assert.equal(sel.value, 'ddl-1');
+    assert.equal(doc.getElementById('ddlSchedule').value, 'count');
+    assert.equal(doc.getElementById('ddlCount').value, '6');
+    assert.equal(doc.getElementById('ddlOrder').value, 'sequential');
+    const summary = doc.getElementById('oplogSummaryBody').textContent;
+    assert.match(summary, /6 statements in the DDL definition "Shop DDL \(DDL\)", run once each in oplog order during the workload/);
+    assert.match(summary, /Not run \(1\): drop on shop.tmp2: dropCollection only drops/);
+    assert.match(summary, /Options not kept: oplog createIndex shop.orders total_partial_range: partialFilterExpression/);
+    let fd = w.executionFormData(doc.getElementById('configForm'));
+    assert.equal(fd.get('ddl_enabled'), 'true');
+    assert.equal(fd.get('ddl_definition_id'), 'ddl-1');
+
+    // The user picks another DDL file: choosing the same workload again keeps it.
+    sel.value = 'own';
+    w.onOplogWorkloadPicked();
+    await settle();
+    assert.equal(sel.value, 'own');
+
+    // A workload without schema changes leaves a file the user chose.
+    const pick = id => { const s = doc.getElementById('oplogWorkloadSelect'); s.value = id; s.dispatchEvent(new w.Event('change', { bubbles: true })); };
+    pick(plain.id);
+    await settle();
+    assert.equal(box.checked, true, 'the DDL file the user chose stays on');
+    assert.match(doc.getElementById('oplogSummaryBody').textContent, /To run schema changes with this workload, turn on Schema Changes \(DDL\) and choose a DDL file/);
+
+    // Back to the DDL workload, then to the plain one: its own DDL is turned off again.
+    pick('wl-ddl');
+    await settle(); await settle();
+    assert.equal(sel.value, 'ddl-1');
+    pick(plain.id);
+    await settle();
+    assert.equal(box.checked, false, 'the earlier workload\'s schema changes do not run with another workload');
+    fd = w.executionFormData(doc.getElementById('configForm'));
+    assert.equal(fd.get('ddl_enabled'), 'false');
+
+    // Creating a workload with the box sends ddl=true.
+    w.setOplogSource('import');
+    Object.defineProperty(doc.getElementById('oplogFiles'), 'files', { value: [new w.File(['x'], 'oplog.rs.bson')], configurable: true });
+    await w.scanOplog();
+    doc.querySelector('#oplogNsTable tbody tr input').checked = true;
+    doc.getElementById('oplogDDL').checked = true;
+    await w.createOplogWorkload();
+    await settle();
+    assert.ok(posts[0].some(([k, v]) => k === 'ddl' && v === 'true'));
+    assert.equal(doc.getElementById('oplogDDL').checked, false, 'the import form is cleared');
+    assert.deepEqual(errors, []);
+});

@@ -230,7 +230,10 @@ same run, and neither works with the raw injector.
   checked again when the run starts.
 - **Replay mode** (`workload_replay_mode`, UI: Replay > **Replay Mode**). `timed`: sends each operation at its recorded
   offset from the start and reports how far behind it fell (lag). `per_worker` (default):
-  each worker sends its recorded operations in order, as fast as possible.
+  each worker sends its recorded operations in order, as fast as possible. A recording made
+  with `ddl_workload` on holds its schema changes and replays only in `timed` mode, which runs
+  each DDL statement at its recorded time; see
+  [DDL During the Workload](./ddl-workloads.md#recording-and-replay).
 - **Replay operations** (`workload_replay_ops`, UI: Replay > **Replay Operations**). `reads_only` replays finds and read-only aggregates
   and skips every write (inserts, updates, deletes, transactions with a write, aggregates with
   `$out`/`$merge`), so the target keeps its starting data; skipped writes are counted and
@@ -314,6 +317,12 @@ count (a load profile that changes concurrency is rejected); no replay and no ra
 Think time and access patterns are allowed. The insert cache and bootstrap are not used.
 With `iterations` > 1, each iteration is part of how operations are derived, and the whole
 run has one fingerprint. Each iteration still lasts for Duration.
+
+DDL during the workload (`ddl_workload`, or **Schema Changes (DDL)** in the Web UI) works
+with deterministic traffic, also on several servers: the DDL schedule comes from
+`random_seed`, so every server runs the same statements at the same times. Renamed
+collections never use the fast path on any server, so fingerprints still match. See
+[DDL During the Workload](./ddl-workloads.md#deterministic-traffic-and-several-servers).
 
 These things can still differ between two runs: the order in which workers' operations
 interleave, and therefore locks, cache, and timing on the server; values the server fills

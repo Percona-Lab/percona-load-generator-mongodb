@@ -218,6 +218,8 @@ type ReportData struct {
 	// only); empty for any other run.
 	OplogItems []KV
 	OplogNotes []string
+	// DDL is the Schema Changes (DDL) section; nil for runs without DDL.
+	DDL *DDLSection
 
 	Latency []LatencyRow
 	Heatmap []HeatmapPoint
@@ -333,4 +335,31 @@ func latencyChartSVG(points []HeatmapPoint) template.HTML {
 	b.WriteString(`<div class="legend"><span class="k p50">p50</span><span class="k p95">p95</span><span class="k p99">p99</span></div>`)
 
 	return template.HTML(b.String())
+}
+
+// DDLSection describes the DDL a run ran during the workload: settings and
+// counts, a row per statement, and operation latency during DDL against the
+// rest of the run.
+type DDLSection struct {
+	Items      []KV
+	Statements []DDLStatementRow
+	Latency    []DDLLatencyRow
+	Notes      []string
+}
+
+// DDLStatementRow is one statement (or its reverts) of a DDL section.
+type DDLStatementRow struct {
+	Label, Operation      string
+	Runs, Errors, Skipped int
+	P50, Max, MaxPause    string
+	FirstError            string
+}
+
+// DDLLatencyRow compares one operation type during DDL and outside it.
+type DDLLatencyRow struct {
+	Type                   string
+	DuringOps, OutsideOps  int64
+	DuringP95, DuringP99   string
+	OutsideP95, OutsideP99 string
+	Change                 string
 }

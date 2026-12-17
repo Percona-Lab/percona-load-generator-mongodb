@@ -349,11 +349,40 @@ func main() {
 	}
 	queriesCfg.Queries = boundQueries
 
+	var ddlDefs []config.DDLDefinition
+	if appCfg.DDLEnabled() {
+		ddlDefs, err = config.LoadDDL(appCfg.DDLWorkload.DDLPath)
+		if err != nil {
+			log.Fatal(err)
+		}
+		warnings, err := config.ValidateDDLDefinitions(ddlDefs, collectionsCfg.Collections)
+		if err != nil {
+			log.Fatal(err)
+		}
+		for _, w := range warnings {
+			logger.Info("[DDL] Warning: %s", w)
+		}
+	}
+	// A replay repeats the DDL its recording holds, in timed mode only.
+	replayDDL, err := mongo.CheckReplayDDL(appCfg)
+	if err != nil {
+		log.Fatal(err)
+	}
+	recoverRenames := appCfg.DDLWorkload != nil && appCfg.DDLWorkload.RecoverRenames
+	leftoverDefs := ddlDefs
+	if len(replayDDL) > 0 {
+		leftoverDefs = replayDDL
+	}
+
 	dbName := collectionsCfg.Collections[0].DatabaseName
 	stats.PrintConfiguration(appCfg, collectionsCfg.Collections, version)
 
 	if multitarget.Enabled(appCfg) {
-		os.Exit(runMultiTarget(ctx, appCfg, dbName, collectionsCfg.Collections, queriesCfg.Queries, os.Stdout, nil))
+		mtCtx := ctx
+		if len(ddlDefs) > 0 {
+			mtCtx = mongo.WithDDLWorkload(ctx, ddlDefs)
+		}
+		os.Exit(runMultiTarget(mtCtx, appCfg, dbName, collectionsCfg.Collections, queriesCfg.Queries, os.Stdout, nil))
 	}
 
 	conn, err := db.Connect(ctx, appCfg, dbName)
@@ -361,6 +390,12 @@ func main() {
 		log.Fatal(err)
 	}
 	defer conn.Disconnect(ctx)
+
+	if len(leftoverDefs) > 0 {
+		if err := mongo.CheckDDLLeftovers(ctx, conn.Database.Client(), leftoverDefs, recoverRenames); err != nil {
+			log.Fatal(err)
+		}
+	}
 
 	initStart := time.Now()
 	log.Printf("[Lifecycle] Phase=initializing: preparing collections, indexes, sharding setup, and optional seed data")
@@ -393,6 +428,9 @@ func main() {
 	iterations := config.RunIterations(appCfg)
 	runCtx, finishRecording := mongo.WithWorkloadRecordingSession(ctx)
 	defer finishRecording()
+	if len(ddlDefs) > 0 {
+		runCtx = mongo.WithDDLWorkload(runCtx, ddlDefs)
+	}
 	for i := 1; i <= iterations; i++ {
 		iterStart := time.Now()
 		log.Printf("Starting Standard Workload iteration %d of %d", i, iterations)

@@ -36,15 +36,19 @@ type oplogUpload struct {
 // OplogWorkload is a saved workload: the definitions it created and its
 // report (counts and names only).
 type OplogWorkload struct {
-	ID                     string               `json:"id"`
-	Name                   string               `json:"name"`
-	CreatedAt              string               `json:"created_at"`
-	Files                  []string             `json:"files"`
-	Namespaces             []string             `json:"namespaces"`
-	CollectionDefinitionID string               `json:"collection_definition_id"`
-	QueryDefinitionID      string               `json:"query_definition_id"`
-	Settings               oplogimport.Settings `json:"settings"`
-	Report                 *oplogimport.Report  `json:"report"`
+	ID                     string   `json:"id"`
+	Name                   string   `json:"name"`
+	CreatedAt              string   `json:"created_at"`
+	Files                  []string `json:"files"`
+	Namespaces             []string `json:"namespaces"`
+	CollectionDefinitionID string   `json:"collection_definition_id"`
+	QueryDefinitionID      string   `json:"query_definition_id"`
+	// DDLDefinitionID is the DDL definition made from the oplog's schema
+	// changes ("Run the oplog's schema changes"), DDLStatements its size.
+	DDLDefinitionID string               `json:"ddl_definition_id,omitempty"`
+	DDLStatements   int                  `json:"ddl_statements,omitempty"`
+	Settings        oplogimport.Settings `json:"settings"`
+	Report          *oplogimport.Report  `json:"report"`
 	// Queries lists the update and delete shapes (one per shape) for the
 	// summary: field names and how often each ran, never values.
 	Queries []OplogQuery `json:"queries"`
@@ -337,7 +341,8 @@ func (s *WebServer) createOplogWorkload(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	res, err := oplogimport.Analyze(inputs, oplogimport.Options{Namespaces: namespaces, IndexSpecs: specs})
+	withDDL := formOn(r.FormValue("ddl"))
+	res, err := oplogimport.Analyze(inputs, oplogimport.Options{Namespaces: namespaces, IndexSpecs: specs, DDL: withDDL})
 	closeAll()
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -365,6 +370,15 @@ func (s *WebServer) createOplogWorkload(w http.ResponseWriter, r *http.Request) 
 		ID: newComparisonID(), Name: name, CreatedAt: now.Format(time.RFC3339), Files: up.names, Namespaces: namespaces,
 		CollectionDefinitionID: colDef.ID, QueryDefinitionID: queryDef.ID, Settings: res.Settings, Report: res.Report,
 		Queries: []OplogQuery{},
+	}
+	if len(res.DDL) > 0 {
+		ddlContent, _ := json.Marshal(res.DDL)
+		ddlDef, err := s.saveDerivedDefinition(definitions.KindDDL, name+" (DDL)", "Schema changes from an oplog ("+strings.Join(namespaces, ", ")+"), in oplog order. No values from the oplog.", string(ddlContent))
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "save DDL definition: " + err.Error()})
+			return
+		}
+		wl.DDLDefinitionID, wl.DDLStatements = ddlDef.ID, len(res.DDL)
 	}
 	for _, q := range res.Queries {
 		// Each shape is an updateOne/updateMany (deleteOne/deleteMany) pair.
@@ -529,6 +543,10 @@ func (s *WebServer) deleteOplogWorkload(id string) error {
 	for _, w := range kept {
 		used[w.CollectionDefinitionID] = true
 		used[w.QueryDefinitionID] = true
+		used[w.DDLDefinitionID] = true
+	}
+	if gone.DDLDefinitionID != "" && !used[gone.DDLDefinitionID] {
+		_ = s.DefinitionStore.Delete(definitions.KindDDL, gone.DDLDefinitionID)
 	}
 	if !used[gone.CollectionDefinitionID] {
 		_ = s.DefinitionStore.Delete(definitions.KindCollection, gone.CollectionDefinitionID)

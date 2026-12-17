@@ -101,6 +101,12 @@ func runWorkloadReplay(ctx context.Context, db *mongo.Database, collections []co
 	if mode == "" {
 		mode = config.WorkloadReplayModePerWorker
 	}
+	tgt := targetFromContext(ctx)
+	if info.Header.DDL != nil {
+		if err := replayDDLAllowed(cfg); err != nil {
+			return err
+		}
+	}
 	workers := info.Workers
 	if workers < 1 {
 		workers = 1
@@ -139,7 +145,27 @@ func runWorkloadReplay(ctx context.Context, db *mongo.Database, collections []co
 		rep.OpsFilter = config.WorkloadReplayOpsReadsOnly
 		log.Printf("[Workload Replay] workload_replay_ops=reads_only: write operations are skipped and counted, so this target keeps its starting data")
 	}
-	tgt := targetFromContext(ctx)
+	var ddlDefs []config.DDLDefinition
+	var ddlCfg *config.AppConfig
+	if h := info.Header.DDL; h != nil {
+		if readsOnly {
+			rep.Warnings = append(rep.Warnings, fmt.Sprintf("the recording's %d DDL statement(s) are not replayed: workload_replay_ops=reads_only keeps this target unchanged", len(info.DDL)))
+		} else {
+			ddlDefs, ddlCfg, err = ddlFromRecording(h, cfg)
+			if err != nil {
+				return fmt.Errorf("workload replay: %w", err)
+			}
+			for _, l := range info.DDL {
+				if l.Index >= len(ddlDefs) {
+					return fmt.Errorf("workload replay: DDL line names statement %d of %d", l.Index, len(ddlDefs))
+				}
+			}
+			if _, err := config.ValidateDDLDefinitions(ddlDefs, collections); err != nil {
+				return fmt.Errorf("workload replay: the recording's DDL: %w", err)
+			}
+			rep.DDLStatements = len(info.DDL)
+		}
+	}
 	if tgt.progress != nil {
 		tgt.progress.Total.Store(info.Ops)
 	}
@@ -165,6 +191,9 @@ func runWorkloadReplay(ctx context.Context, db *mongo.Database, collections []co
 		log.Printf("[Workload Replay] duration %s is ignored: the replay ends when the recording is exhausted", rep.DurationIgnored)
 	}
 	log.Printf("[Workload Replay] replaying %d operations in %d iteration(s) from %s on %d workers (%s mode, recording %s, compression %s)", info.Ops, max(info.Iterations, 1), rep.FileName, workers, mode, info.Status, info.Compression)
+	if rep.DDLStatements > 0 {
+		log.Printf("[Workload Replay] %d DDL statement(s) run at their recorded times (%s renames)", rep.DDLStatements, ddlCfg.DDLWorkload.RenameMode)
+	}
 	if collector != nil {
 		collector.SetWorkloadReplay(&rep)
 	}
@@ -294,6 +323,28 @@ func runWorkloadReplay(ctx context.Context, db *mongo.Database, collections []co
 		}()
 	}
 
+	// startDDL finishes the previous iteration's DDL (renames back, cleanup)
+	// and schedules the recorded statements of iteration it, like a run
+	// does per iteration. Workers are idle while it runs.
+	startDDL := func(it int) error {
+		if ddlDefs == nil {
+			return nil
+		}
+		if wCfg.ddl != nil {
+			wCfg.ddl.finish()
+			if err := wCfg.ddl.Err(); err != nil {
+				return err
+			}
+		}
+		d, err := newDDLRuntime(runCtx, db.Client(), ddlDefs, ddlCfg, collections, collector)
+		if err != nil {
+			return err
+		}
+		wCfg.ddl = d
+		d.runPlan(runCtx, replayStart, replayDDLPlan(info.DDL, it), cancel)
+		return nil
+	}
+
 	iteration := 0
 	streamErr := workloadrec.Stream(runCtx, cfg.WorkloadReplayPath, func(op *workloadrec.OpLine) error {
 		if op.Worker > workers {
@@ -309,6 +360,9 @@ func runWorkloadReplay(ctx context.Context, db *mongo.Database, collections []co
 		if it := op.OpIteration(); it != iteration {
 			pending.Wait()
 			iteration = it
+			if err := startDDL(it); err != nil {
+				return err
+			}
 		}
 		pending.Add(1)
 		select {
@@ -328,6 +382,11 @@ func runWorkloadReplay(ctx context.Context, db *mongo.Database, collections []co
 		collector.MarkWorkloadEnd()
 	}
 	close(monitorDone)
+	var ddlErr error
+	if wCfg.ddl != nil {
+		wCfg.ddl.finish()
+		ddlErr = wCfg.ddl.Err()
+	}
 
 	rep.OpsReplayed, rep.OpsFailed = replayed.Load(), failed.Load()
 	sums := map[int]string{}
@@ -358,6 +417,8 @@ func runWorkloadReplay(ctx context.Context, db *mongo.Database, collections []co
 	switch {
 	case pErr != nil:
 		rep.Status, rep.Reason, runErr = workloadrec.StatusFailed, pErr.Error(), pErr
+	case ddlErr != nil:
+		rep.Status, rep.Reason, runErr = workloadrec.StatusFailed, ddlErr.Error(), fmt.Errorf("workload replay: %w", ddlErr)
 	case execErr != nil:
 		rep.Status, rep.Reason, runErr = workloadrec.StatusFailed, execErr.Error(), fmt.Errorf("workload replay: %w", execErr)
 	case streamErr != nil && ctx.Err() != nil:
@@ -456,7 +517,7 @@ func executeReplayOp(ctx context.Context, wCfg workloadConfig, workerID int, op 
 	if err != nil {
 		return false, nil, err
 	}
-	ok, _ := executeStandard(ctx, wCfg, req, start, out)
+	ok, _ := executeGated(ctx, wCfg, req, start, out)
 	sent, err := workloadrec.EncodeCommand(standardCommand(req))
 	return ok, sent, err
 }

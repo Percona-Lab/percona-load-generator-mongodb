@@ -37,7 +37,7 @@ func resultFields(o workloadrec.Outcome) string {
 // error message.
 func TestWorkloadOutcomesIntegration(t *testing.T) {
 	client := connectIntegrationMongoOrSkip(t)
-	defer client.Disconnect(context.Background())
+	t.Cleanup(func() { _ = client.Disconnect(context.Background()) }) // after the database drops registered below
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 

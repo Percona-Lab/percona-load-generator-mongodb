@@ -72,12 +72,12 @@ With Advanced or Expert on, a **Categories** list appears on the left. Click a c
 | :--- | :--- |
 | **Basic settings** | Connection (one server or several, in **Target Connection**), workers, duration, iterations and interval delay, load profile (including a [concurrency sweep](./concurrency-sweep.md), one run per worker count), recording or replay file, definitions, seeding, operation mix, export, insights capture, post-run explain, and **Save & Load Run Settings** |
 | **Connection** | TLS files, connection pool, direct connection, driver debug logs (Expert) |
-| **Workload execution** | Think time and access pattern (Advanced); batch sizes, timeouts, sharding, retries (Expert) |
+| **Workload execution** | Think time, access pattern, and **Schema Changes (DDL)**: index builds, renames, and other DDL during the run, from a DDL file in the library ([DDL During the Workload](./ddl-workloads.md)) (Advanced); batch sizes, timeouts, sharding, retries (Expert) |
 | **Seed & Deterministic** | Deterministic traffic, random seed, operations per worker, and, for a deterministic generic or custom run, the servers to run on; outcome files (Advanced). Called **Outcomes & import** in a replay: outcome files and traffic import |
 | **Data & queries** | Schema inference from query logs (Advanced) |
 | **Metrics & reporting** | Export, post-run insights, and CSV export are in Basic settings; the rest is here (Expert) |
 | **Query analysis** | Post-run explain is in Basic settings; which queries are explained, limits, latency targets (Expert) |
-| **Trends & history** | Run history, run label, stored runs (Advanced) |
+| **Trends & history** | Run history settings and stored runs: rename, pin, delete (Advanced). The run label is set next to **Launch Workload**. |
 
 The guides name a setting as **Category > Section**, for example **Connection > TLS Client Settings** (Expert).
 

@@ -50,7 +50,7 @@ Two subcommands support upgrade testing; see [Record and Replay](./record-and-re
 
 ```bash
 ./plgm oplog scan FILE...                                    # List the namespaces and their writes
-./plgm oplog import --namespaces db.coll,db.* --out DIR FILE... # Write the definitions and settings.yaml
+./plgm oplog import --namespaces db.coll,db.* --out DIR FILE... # Write the definitions and settings.yaml (--ddl: also ddl.json)
 ```
 
 Without a terminal (scripts, CI), PLGM does not prompt for credentials: it connects without them and logs how to set `PLGM_USERNAME` and `PLGM_PASSWORD`.

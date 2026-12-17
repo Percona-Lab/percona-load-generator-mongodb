@@ -24,7 +24,7 @@ An oplog workload runs like any custom workload. The only difference is where th
 | Database and collection names (never changed) | Any field value, `_id`, or timestamp |
 | Field names, types, sizes, and how many distinct values a field has | Field names that are data (for example emails used as keys): those sub-documents are generated without their keys |
 | Each update shape: the fields it sets and unsets | The order of the operations |
-| How often each insert, update, delete, and transaction ran, per collection | Schema changes (DDL): create, drop, rename, collMod, and so on are counted and listed, not run |
+| How often each insert, update, delete, and transaction ran, per collection | Schema changes (DDL): create, drop, rename, collMod, and so on are counted and listed, not run (unless `oplog import --ddl`, see [Schema changes during the run](#schema-changes-during-the-run)) |
 | Indexes the oplog creates (`createIndexes`, index builds) | Reads: an oplog holds writes only |
 
 Partial index filters keep no values either: an equality on a field PLGM generates as a category becomes the matching generated value; any other filter is dropped and the index is created without it (the report lists it).
@@ -90,6 +90,33 @@ Flags of `oplog import`:
 | `--out` | Directory to write to (default `plgm_oplog_workload`). An existing directory may hold only these files. |
 | `--indexes FILE` | Index specs by namespace, for indexes created before the oplog starts: `{"db.coll": [getIndexes() output], ...}` |
 | `--source-uri URI` | Read the index definitions of the selected namespaces from that server. It runs only `listCollections` and `listIndexes`; it never reads documents. |
+| `--ddl` | Also write `ddl.json`: the oplog's schema changes that PLGM can repeat, run during the workload. See below. |
+
+### Schema changes during the run
+
+With `--ddl`, `oplog import` also writes `ddl.json`, a [DDL definition file](./ddl-workloads.md), and adds a `ddl_workload` section to `settings.yaml`. The DDL then runs **during** the workload, in oplog order: each statement once, spread evenly between `start_after` (10 s) and `stop_before` (10 s before the end). At the end, renamed collections get their names back and what the DDL created is dropped, so every run starts the same way.
+
+- Indexes the oplog builds (`createIndexes`, two-phase index builds) are built by `ddl.json` during the run, not with the collections before it: the run starts like the oplog window did. This also applies to an index that `--indexes` or `--source-uri` lists when the oplog builds it.
+- Written: `createIndex`, `dropIndex` (of an index the oplog built), `createCollection` and `dropCollection` (of collections that only have schema changes), `renameCollection` within a database, and `collMod`.
+- Values from the oplog are never written: validators and view pipelines are left out (a `collMod` with only a validator is not written, nor is a view), and partial index filters follow the same rule as the collections' indexes.
+- Everything else is listed, with its reason, in the import output and `report.json` (`ddl.refused`), not written: the same rules as any DDL file (no drop of a workload collection, no `dropDatabase`, no `dropTarget`, no rename to another database), plus `create` of a workload collection (setup creates it).
+- Up to 1,000 schema changes are kept; the rest are counted.
+
+```bash
+./plgm oplog import --namespaces 'shop.*' --ddl --out shop-workload dump/local/oplog.rs.bson
+PLGM_URI="mongodb://user:pass@target:27017" ./plgm --config shop-workload/settings.yaml
+```
+
+Edit `ddl_workload` in `settings.yaml` to change the schedule (for example `schedule: interval`, or `rename_mode: live`), or point `ddl_path` at another DDL file.
+
+In the Web UI, check **Run the Oplog's Schema Changes During the Workload** before **Create workload**.
+
+![Oplog import with three namespaces selected and Run the Oplog's Schema Changes During the Workload checked](../images/oplog_import_ddl.png)
+
+The DDL file is saved to the library as "<workload name> (DDL)"; choosing the workload turns on **Schema Changes (DDL)** with it (each statement once, in oplog order), and the summary lists what was written and what was not:
+
+![Oplog Workload Summary: Schema changes row with 6 statements, the changes not run, and the options not kept](../images/oplog_workload_ddl_summary.png)
+ Any other DDL file from the library can be chosen instead, also for a workload created without the option. Deleting the workload deletes its DDL definition.
 
 **Sharing a workload without sharing data:** run `plgm oplog import` where the data lives and send only the output directory. The oplog never leaves those systems, and the directory contains no value from it.
 
@@ -134,5 +161,5 @@ Values are generated from what the oplog shows about each field: fields with a f
 - Operations follow the oplog's mix, not its exact order.
 - Seeded collections hold only the documents the oplog touched, so they are smaller than production and more of the data fits in cache.
 - Generated values match types, sizes, and how many distinct values a field has, not the content: compression ratios and skewed value distributions are approximate.
-- Validators and collection options (capped, collation, time series) are not re-created.
+- Validators and collection options (capped, collation, time series) are not re-created for the workload collections. With `--ddl`, collections created in the oplog keep those options (not validators).
 - Up to 50 update and delete shapes per collection are kept (the most frequent); the rest are counted in the report.

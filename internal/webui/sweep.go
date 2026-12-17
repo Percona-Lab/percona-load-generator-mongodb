@@ -45,8 +45,13 @@ type SweepTag struct {
 // sweepRun is the state of the current or last sweep. All fields are guarded
 // by WebServer.mu.
 type sweepRun struct {
-	ID        string
-	Label     string
+	ID    string
+	Label string
+	// FormLabel is the Run label as the user typed it (may be empty). Each
+	// level's start overwrites the server's label with "<Label> - N
+	// workers"; the page is given FormLabel back so the next run does not
+	// silently reuse the last level's name.
+	FormLabel string
 	Workers   []int
 	Level     int // 1-based level that is running or ran last
 	State     string
@@ -56,6 +61,17 @@ type sweepRun struct {
 	// LastDash is the stored run of the last level that ran; the dashboard
 	// shows the sweep while that run is the one on screen.
 	LastDash string
+}
+
+// isLevelLabel reports whether label is the stored name of one of the
+// sweep's levels.
+func (sw *sweepRun) isLevelLabel(label string) bool {
+	for _, n := range sw.Workers {
+		if label == sweepLevelLabel(sw.Label, n) {
+			return true
+		}
+	}
+	return false
 }
 
 func (sw *sweepRun) active() bool {
@@ -307,7 +323,8 @@ func (s *WebServer) startSweep(w http.ResponseWriter, r *http.Request) bool {
 		writeStartError(w, http.StatusBadRequest, err.Error())
 		return true
 	}
-	base := config.SanitizeTrendRunLabel(r.FormValue("trend_run_label"))
+	typed := config.SanitizeTrendRunLabel(r.FormValue("trend_run_label"))
+	base := typed
 	if base == "" {
 		base = "Sweep " + time.Now().UTC().Format("2006-01-02 15:04")
 	}
@@ -322,7 +339,7 @@ func (s *WebServer) startSweep(w http.ResponseWriter, r *http.Request) bool {
 		writeStartError(w, http.StatusConflict, "workload is already running")
 		return true
 	}
-	sw := &sweepRun{ID: newSweepID(), Label: base, Workers: workers, Level: 1, State: sweepRunning, Pause: pause,
+	sw := &sweepRun{ID: newSweepID(), Label: base, FormLabel: typed, Workers: workers, Level: 1, State: sweepRunning, Pause: pause,
 		Message: fmt.Sprintf("Level 1 of %d: %d workers", len(workers), workers[0])}
 	s.sweep = sw
 	s.mu.Unlock()

@@ -1,0 +1,45 @@
+[
+  {
+    "label": "build city and status index",
+    "database": "ecommerce",
+    "collection": "orders",
+    "operation": "createIndex",
+    "keys": { "shipping_city": 1, "status": 1 },
+    "name": "ddl_city_status",
+    "revert": { "after": "2m" }
+  },
+  {
+    "label": "build region and value index",
+    "database": "ecommerce",
+    "collection": "customers",
+    "operation": "createIndex",
+    "keys": { "region": 1, "lifetime_value": -1 },
+    "name": "ddl_region_value",
+    "revert": { "after": "2m" }
+  },
+  {
+    "label": "swap customers",
+    "database": "ecommerce",
+    "collection": "customers",
+    "operation": "renameCollection",
+    "to": "customers_ddl_<seq>",
+    "revert": { "after": "30s" }
+  },
+  {
+    "label": "build revenue index",
+    "database": "analytics",
+    "collection": "daily_rollups",
+    "operation": "createIndex",
+    "keys": { "revenue": -1 },
+    "name": "ddl_revenue",
+    "revert": { "after": "2m" }
+  },
+  {
+    "label": "create revenue by region view",
+    "database": "analytics",
+    "collection": "ddl_region_revenue_<seq>",
+    "operation": "createView",
+    "options": { "viewOn": "daily_rollups", "pipeline": [ { "$group": { "_id": "$region", "revenue": { "$sum": "$revenue" } } } ] },
+    "revert": { "after": "1m" }
+  }
+]

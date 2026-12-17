@@ -1,0 +1,29 @@
+[
+  {
+    "label": "index customer_email (fixes the email find and update)",
+    "database": "query_analysis_demo",
+    "collection": "orders",
+    "operation": "createIndex",
+    "keys": { "customer_email": 1 },
+    "name": "ddl_customer_email",
+    "revert": { "after": "2m" }
+  },
+  {
+    "label": "index status and shipping.city",
+    "database": "query_analysis_demo",
+    "collection": "orders",
+    "operation": "createIndex",
+    "keys": { "status": 1, "shipping.city": 1 },
+    "name": "ddl_status_city",
+    "revert": { "after": "2m" }
+  },
+  {
+    "label": "index notes (the aggregation sort)",
+    "database": "query_analysis_demo",
+    "collection": "orders",
+    "operation": "createIndex",
+    "keys": { "notes": 1 },
+    "name": "ddl_notes",
+    "revert": { "after": "2m" }
+  }
+]

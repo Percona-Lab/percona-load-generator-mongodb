@@ -44,7 +44,7 @@ const runRows = doc => [...doc.querySelectorAll('#trendRunsTable tbody tr[data-r
 test('the Trends & History tab holds every trend setting with its default and config/env key', async () => {
     const { doc, errors } = await historyPage();
     const tabOf = sel => doc.querySelector(sel).closest('.tab-content').id;
-    const want = { trend_history_runs: '5', trend_max_age_days: '30', trend_default_comparison: 'previous', trend_run_label: '', trend_baseline_store: '' };
+    const want = { trend_history_runs: '5', trend_max_age_days: '30', trend_default_comparison: 'previous', trend_baseline_store: '' };
     for (const [name, v] of Object.entries(want)) {
         const el = doc.querySelector(`[name="${name}"]`);
         assert.equal(tabOf(`[name="${name}"]`), 'tab-trends', name);
@@ -53,6 +53,14 @@ test('the Trends & History tab holds every trend setting with its default and co
         const note = el.closest('.form-group').textContent;
         assert.ok(note.includes(name) && note.includes(`PLGM_${name.toUpperCase()}`), `${name} documents its yaml key and env var`);
     }
+    // The run label is set next to Launch Workload, on every task; the tab
+    // points there and still documents its keys.
+    const label = doc.querySelector('[name="trend_run_label"]');
+    assert.ok(label.closest('.launch-bar'), 'run label is in the launch bar');
+    assert.ok(label.closest('#configForm'), 'trend_run_label is submitted with the run');
+    assert.equal(label.value, '');
+    const tabText = doc.getElementById('tab-trends').textContent;
+    assert.ok(tabText.includes('Launch Workload') && tabText.includes('trend_run_label') && tabText.includes('PLGM_TREND_RUN_LABEL'));
     const runs = doc.querySelector('[name="trend_history_runs"]');
     assert.equal(runs.min, '1');
     assert.equal(runs.max, '50');
@@ -77,7 +85,7 @@ test('loaded config values fill the trend settings, including 0 = never', async 
     assert.deepEqual(errors, []);
 });
 
-test('invalid trend settings block the run and open the Trends & History tab', async () => {
+test('invalid trend settings block the run and focus the setting to fix', async () => {
     const { w, doc, errors } = await historyPage();
     for (const [name, value, msg] of [
         ['trend_history_runs', '0', /Runs to keep/], ['trend_history_runs', '51', /Runs to keep/], ['trend_history_runs', '1.5', /Runs to keep/],
@@ -88,7 +96,13 @@ test('invalid trend settings block the run and open the Trends & History tab', a
         const before = el.value;
         el.value = value;
         assert.equal(w.validateConfigForm(), false, `${name}=${value}`);
-        assert.equal(doc.activeElement.closest('.tab-content')?.id, 'tab-trends', 'focus moves to the setting to fix');
+        if (name === 'trend_run_label') {
+            // The run label sits in the launch bar, next to Launch Workload.
+            assert.equal(doc.activeElement.id, 'trendRunLabel', 'focus moves to the run label');
+            assert.ok(doc.activeElement.closest('.launch-bar'), 'run label is in the launch bar');
+        } else {
+            assert.equal(doc.activeElement.closest('.tab-content')?.id, 'tab-trends', 'focus moves to the setting to fix');
+        }
         assert.equal(doc.activeElement.getAttribute('aria-invalid'), 'true');
         assert.match(doc.getElementById('configInlineError').textContent, msg);
         el.value = before;
@@ -374,4 +388,26 @@ test('Download Summary records the chosen comparison', async () => {
     const st = exportedSummary(w).trend_view_state;
     assert.equal(st.comparison, 'run');
     assert.equal(st.baseline_run_id, 'fixture-run-1');
+});
+
+test('the run label hint names what the run is saved as and warns on a repeated label', async () => {
+    const { w, doc, errors } = await historyPage();
+    const input = doc.getElementById('trendRunLabel');
+    const hint = () => doc.getElementById('runLabelHint');
+    const type = v => { input.value = v; input.dispatchEvent(new w.Event('input')); };
+    type('');
+    assert.match(hint().textContent, /Optional/);
+    type('T1-cpu');
+    assert.match(hint().textContent, /saved as "T1-cpu"/);
+    const kind = doc.getElementById('loadProfileKind');
+    kind.value = 'sweep';
+    kind.dispatchEvent(new w.Event('change'));
+    assert.match(hint().textContent, /"T1-cpu - <N> workers"/);
+    w.localStorage.setItem('plgm.lastRunLabel', 'T1-cpu');
+    type('T1-cpu');
+    assert.match(hint().textContent, /Same label as your last run/);
+    assert.ok(hint().classList.contains('warn'));
+    type('T1-cpu-3c');
+    assert.ok(!hint().classList.contains('warn'));
+    assert.deepEqual(errors, []);
 });

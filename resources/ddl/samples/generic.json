@@ -1,0 +1,41 @@
+[
+  {
+    "label": "build date index",
+    "database": "generic",
+    "collection": "sample",
+    "operation": "createIndex",
+    "keys": { "field_date": -1 },
+    "name": "ddl_field_date",
+    "revert": { "after": "2m" }
+  },
+  {
+    "label": "build compound index",
+    "database": "generic",
+    "collection": "sample",
+    "operation": "createIndex",
+    "keys": { "field_bool": 1, "field_int64": -1 },
+    "name": "ddl_bool_int64"
+  },
+  {
+    "label": "hide compound index",
+    "database": "generic",
+    "collection": "sample",
+    "operation": "collMod",
+    "options": { "index": { "name": "ddl_bool_int64", "hidden": true } }
+  },
+  {
+    "label": "drop compound index",
+    "database": "generic",
+    "collection": "sample",
+    "operation": "dropIndex",
+    "name": "ddl_bool_int64"
+  },
+  {
+    "label": "swap sample",
+    "database": "generic",
+    "collection": "sample",
+    "operation": "renameCollection",
+    "to": "sample_ddl_<seq>",
+    "revert": { "after": "30s" }
+  }
+]

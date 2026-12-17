@@ -1,0 +1,58 @@
+[
+  {
+    "label": "build gate and date index",
+    "database": "airline",
+    "collection": "flights",
+    "operation": "createIndex",
+    "keys": { "gate": 1, "flight_date": -1 },
+    "name": "ddl_gate_date",
+    "revert": { "after": "2m" }
+  },
+  {
+    "label": "build partial index on open seats",
+    "database": "airline",
+    "collection": "flights",
+    "operation": "createIndex",
+    "keys": { "origin": 1, "seats_available": -1 },
+    "name": "ddl_origin_open_seats",
+    "options": { "partialFilterExpression": { "seats_available": { "$gt": 0 } } },
+    "revert": { "after": "2m" }
+  },
+  {
+    "label": "create temporary collection",
+    "database": "airline",
+    "collection": "ddl_tmp_<seq>",
+    "operation": "createCollection",
+    "revert": { "after": "2m" }
+  },
+  {
+    "label": "index the temporary collection",
+    "database": "airline",
+    "collection": "ddl_tmp_<seq>",
+    "operation": "createIndex",
+    "keys": { "flight_id": 1 },
+    "name": "flight_id_1"
+  },
+  {
+    "label": "create view of delayed flights",
+    "database": "airline",
+    "collection": "ddl_delayed_view_<seq>",
+    "operation": "createView",
+    "options": { "viewOn": "flights", "pipeline": [ { "$match": { "status": "delayed" } } ] },
+    "revert": { "after": "1m" }
+  },
+  {
+    "label": "swap flights",
+    "database": "airline",
+    "collection": "flights",
+    "operation": "renameCollection",
+    "to": "flights_ddl_<seq>",
+    "revert": { "after": "30s" }
+  },
+  {
+    "label": "drop temporary collection",
+    "database": "airline",
+    "collection": "ddl_tmp_<seq>",
+    "operation": "dropCollection"
+  }
+]

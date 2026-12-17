@@ -52,8 +52,11 @@ type Deps struct {
 	// Prepare creates the collections and indexes and seeds the data.
 	Prepare func(ctx context.Context, t *Target, db *mongodrv.Database) error
 	// Run runs the workload iterations of the target.
-	Run     func(ctx context.Context, t *Target, db *mongodrv.Database) error
-	Compare func(ctx context.Context, a, b string, opts replaycompare.Options) (*replaycompare.Report, error)
+	Run func(ctx context.Context, t *Target, db *mongodrv.Database) error
+	// CheckDDLLeftovers looks, before Prepare, for collections a killed
+	// run's DDL left renamed on the target (only for a recording with DDL).
+	CheckDDLLeftovers func(ctx context.Context, db *mongodrv.Database, defs []config.DDLDefinition, recover bool) error
+	Compare           func(ctx context.Context, a, b string, opts replaycompare.Options) (*replaycompare.Report, error)
 	// CompareOptions, when set, adjusts the options of ref vs t (for
 	// example with plan annotations from their trend runs).
 	CompareOptions func(ref, t *Target, opts *replaycompare.Options)
@@ -193,6 +196,13 @@ type Plan struct {
 	// WriteReports writes each comparison as JSON and HTML (mode 0600) next
 	// to the outcome files; otherwise reports are only kept in the Result.
 	WriteReports bool
+	// DDL holds the schema changes of the recording, which every target
+	// replays with its own name map and scheduler (timed replay only). A
+	// deterministic plan takes them from the context of Run
+	// (mongo.WithDDLWorkload): every target runs them on the same seeded
+	// schedule.
+	DDL            []config.DDLDefinition
+	RecoverRenames bool
 
 	mu     sync.Mutex
 	result *Result
@@ -214,9 +224,16 @@ func NewPlan(base *config.AppConfig, dbName string, collections []config.Collect
 		return nil, errors.New("no workload_replay_targets")
 	}
 	p := &Plan{Kind: KindReplay, Mode: config.WorkloadTargetsSequential, DBName: dbName, Base: base, Collections: collections, Queries: queries,
-		Deps: Deps{Connect: connect, Prepare: DefaultPrepare, Run: DefaultRun, Compare: replaycompare.Compare}}
+		Deps: Deps{Connect: connect, Prepare: DefaultPrepare, Run: DefaultRun, Compare: replaycompare.Compare, CheckDDLLeftovers: checkDDLLeftovers}}
+	p.RecoverRenames = base.DDLWorkload != nil && base.DDLWorkload.RecoverRenames
 	if !base.WorkloadReplayEnabled {
 		p.Kind = KindDeterministic
+	} else {
+		defs, err := mongo.CheckReplayDDL(base)
+		if err != nil {
+			return nil, err
+		}
+		p.DDL = defs
 	}
 	if config.ConcurrentTargets(base) {
 		p.Mode = config.WorkloadTargetsConcurrent
@@ -261,6 +278,19 @@ func connect(ctx context.Context, cfg *config.AppConfig, dbName string) (*mongod
 		return nil, nil, err
 	}
 	return conn.Database, func() { conn.Disconnect(context.Background()) }, nil
+}
+
+// ddlFor is the DDL each target runs: the recording's, or for deterministic
+// traffic the definitions in ctx.
+func (p *Plan) ddlFor(ctx context.Context) []config.DDLDefinition {
+	if p.Kind == KindDeterministic && p.Base.DDLEnabled() {
+		return mongo.DDLDefinitionsFrom(ctx)
+	}
+	return p.DDL
+}
+
+func checkDDLLeftovers(ctx context.Context, database *mongodrv.Database, defs []config.DDLDefinition, recover bool) error {
+	return mongo.CheckDDLLeftovers(ctx, database.Client(), defs, recover)
 }
 
 // DefaultPrepare creates the collections and indexes of a target and seeds
@@ -341,6 +371,13 @@ func (p *Plan) prepare(ctx context.Context, t *Target) (*conn, bool) {
 	if err != nil {
 		p.fail(t, fmt.Errorf("connect: %w", err))
 		return nil, false
+	}
+	if defs := p.ddlFor(ctx); len(defs) > 0 && p.Deps.CheckDDLLeftovers != nil {
+		if err := p.Deps.CheckDDLLeftovers(ctx, database, defs, p.RecoverRenames); err != nil {
+			closeFn()
+			p.fail(t, err)
+			return nil, false
+		}
 	}
 	if err := p.Deps.Prepare(ctx, t, database); err != nil {
 		closeFn()

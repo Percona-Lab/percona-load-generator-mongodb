@@ -87,7 +87,7 @@ func requireShardingPrivilegesOrSkip(t *testing.T, client *driverMongo.Client) {
 
 func TestRunWorkloadIntegration_OneShotExecutesFindUpdateAndSkipsInsert(t *testing.T) {
 	client := connectIntegrationMongoOrSkip(t)
-	defer client.Disconnect(context.Background())
+	t.Cleanup(func() { _ = client.Disconnect(context.Background()) }) // after the database drops registered below
 
 	dbName := fmt.Sprintf("plgm_it_%d", time.Now().UnixNano())
 	collName := "workload_smoke"
@@ -175,7 +175,7 @@ func TestRunWorkloadIntegration_OneShotExecutesFindUpdateAndSkipsInsert(t *testi
 
 func TestRunWorkloadIntegration_OneShotMultiDBMixedShardConfig(t *testing.T) {
 	client := connectIntegrationMongoOrSkip(t)
-	defer client.Disconnect(context.Background())
+	t.Cleanup(func() { _ = client.Disconnect(context.Background()) }) // after the database drops registered below
 
 	dbA := fmt.Sprintf("plgm_it_a_%d", time.Now().UnixNano())
 	dbB := fmt.Sprintf("plgm_it_b_%d", time.Now().UnixNano())
@@ -257,7 +257,7 @@ func TestRunWorkloadIntegration_MongosMixedShardedAndUnshardedCollections(t *tes
 	}
 
 	client := connectIntegrationMongoOrSkip(t)
-	defer client.Disconnect(context.Background())
+	t.Cleanup(func() { _ = client.Disconnect(context.Background()) }) // after the database drops registered below
 	requireMongosOrSkip(t, client)
 	requireShardingPrivilegesOrSkip(t, client)
 
@@ -366,7 +366,7 @@ func TestRunWorkloadIntegration_MongosMixedShardedAndUnshardedCollections(t *tes
 
 func TestRunWorkloadIntegration_FastFindCapturesRepresentativeSamplesBelowSlowThreshold(t *testing.T) {
 	client := connectIntegrationMongoOrSkip(t)
-	defer client.Disconnect(context.Background())
+	t.Cleanup(func() { _ = client.Disconnect(context.Background()) }) // after the database drops registered below
 
 	dbName := fmt.Sprintf("plgm_it_capture_%d", time.Now().UnixNano())
 	collName := "fast_find"
@@ -461,7 +461,7 @@ func TestRunWorkloadIntegration_FastFindCapturesRepresentativeSamplesBelowSlowTh
 
 func TestInsertRandomDocumentsIntegrationParallel(t *testing.T) {
 	client := connectIntegrationMongoOrSkip(t)
-	defer client.Disconnect(context.Background())
+	t.Cleanup(func() { _ = client.Disconnect(context.Background()) }) // after the database drops registered below
 	db := client.Database(fmt.Sprintf("plgm_seed_it_%d", time.Now().UnixNano()))
 	defer db.Drop(context.Background())
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -488,7 +488,7 @@ func TestInsertRandomDocumentsIntegrationParallel(t *testing.T) {
 
 func TestInsertRandomDocumentsIntegrationDuplicateKey(t *testing.T) {
 	client := connectIntegrationMongoOrSkip(t)
-	defer client.Disconnect(context.Background())
+	t.Cleanup(func() { _ = client.Disconnect(context.Background()) }) // after the database drops registered below
 	db := client.Database(fmt.Sprintf("plgm_seed_error_it_%d", time.Now().UnixNano()))
 	defer db.Drop(context.Background())
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

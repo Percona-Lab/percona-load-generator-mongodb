@@ -38,7 +38,10 @@ scan     lists every namespace with its inserts, updates, deletes,
 import   writes, to --out: collections.json and queries.json (the
          definitions), settings.yaml (a complete run configuration), and
          report.json. Schema changes are not run; indexes the oplog creates
-         are created with the collections.
+         are created with the collections. With --ddl, the schema changes
+         PLGM can repeat go to ddl.json and run during the workload
+         (ddl_workload, in oplog order); indexes the oplog builds are then
+         built by ddl.json during the run. Refused changes are listed.
 
 Run the result with:
   PLGM_URI=mongodb://... %[1]s --config OUT/settings.yaml
@@ -163,6 +166,7 @@ const (
 	oplogQueriesFile     = "queries.json"
 	oplogSettingsFile    = "settings.yaml"
 	oplogReportFile      = "report.json"
+	oplogDDLFile         = "ddl.json"
 )
 
 func runOplogImport(args []string, stdout, stderr io.Writer) int {
@@ -171,6 +175,7 @@ func runOplogImport(args []string, stdout, stderr io.Writer) int {
 	namespaces := fs.String("namespaces", "", "Namespaces to build the workload from, comma-separated: db.collection or db.* (required)")
 	out := fs.String("out", "plgm_oplog_workload", "Directory to write the workload to (created; an existing directory may hold only these files)")
 	indexes := fs.String("indexes", "", "JSON file of index specs by namespace, for indexes created before the oplog starts: {\"db.coll\": [getIndexes() output], ...}")
+	ddl := fs.Bool("ddl", false, "Also write ddl.json: the oplog's schema changes PLGM can repeat, run during the workload in oplog order (ddl_workload); indexes the oplog builds are built by it during the run, not before")
 	sourceURI := fs.String("source-uri", "", "Read the index definitions of the selected namespaces from this server (listCollections and listIndexes only; documents are never read)")
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, oplogUsage, os.Args[0])
@@ -212,7 +217,7 @@ func runOplogImport(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer closeAll()
-	res, err := oplogimport.Analyze(inputs, oplogimport.Options{Namespaces: sel, IndexSpecs: specs})
+	res, err := oplogimport.Analyze(inputs, oplogimport.Options{Namespaces: sel, IndexSpecs: specs, DDL: *ddl})
 	if err != nil {
 		fmt.Fprintf(stderr, "oplog import: %v\n", err)
 		return 1
@@ -256,7 +261,7 @@ func checkOutDir(dir string) error {
 	if err != nil {
 		return err
 	}
-	ours := map[string]bool{oplogCollectionsFile: true, oplogQueriesFile: true, oplogSettingsFile: true, oplogReportFile: true}
+	ours := map[string]bool{oplogCollectionsFile: true, oplogQueriesFile: true, oplogSettingsFile: true, oplogReportFile: true, oplogDDLFile: true}
 	for _, e := range entries {
 		if !ours[e.Name()] {
 			return fmt.Errorf("--out %s holds other files (%s); use an empty or new directory", dir, e.Name())
@@ -359,7 +364,9 @@ func readSourceIndexes(ctx context.Context, uri string, patterns []string, specs
 }
 
 // writeOplogWorkload writes the definitions, settings, and report; it
-// returns their paths (collections, queries, settings, report).
+// returns their paths (collections, queries, settings, report, then ddl.json
+// when the import has DDL statements). A ddl.json of an earlier import is
+// removed otherwise.
 func writeOplogWorkload(dir string, files []string, res *oplogimport.Result) ([]string, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -384,7 +391,22 @@ func writeOplogWorkload(dir string, files []string, res *oplogimport.Result) ([]
 	if err != nil {
 		return nil, err
 	}
-	contents := [][]byte{append(cols, '\n'), append(queries, '\n'), []byte(oplogSettings(paths[0], paths[1], files, res)), append(report, '\n')}
+	ddlPath := filepath.Join(abs, oplogDDLFile)
+	contents := [][]byte{append(cols, '\n'), append(queries, '\n'), nil, append(report, '\n')}
+	if len(res.DDL) > 0 {
+		ddl, err := json.MarshalIndent(res.DDL, "", "  ")
+		if err != nil {
+			return nil, err
+		}
+		paths = append(paths, ddlPath)
+		contents = append(contents, append(ddl, '\n'))
+		contents[2] = []byte(oplogSettings(paths[0], paths[1], ddlPath, files, res))
+	} else {
+		if err := os.Remove(ddlPath); err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
+		contents[2] = []byte(oplogSettings(paths[0], paths[1], "", files, res))
+	}
 	for i, p := range paths {
 		if err := os.WriteFile(p, contents[i], 0o600); err != nil {
 			return nil, err
@@ -395,7 +417,7 @@ func writeOplogWorkload(dir string, files []string, res *oplogimport.Result) ([]
 
 // oplogSettings is a complete run configuration for the workload: a loaded
 // config file starts from zero values, so every setting a run needs is here.
-func oplogSettings(collections, queries string, files []string, res *oplogimport.Result) string {
+func oplogSettings(collections, queries, ddl string, files []string, res *oplogimport.Result) string {
 	s := res.Settings
 	q := func(v string) string { b, _ := json.Marshal(v); return string(b) }
 	maxTxn := s.MaxTransactionOps
@@ -429,6 +451,13 @@ func oplogSettings(collections, queries string, files []string, res *oplogimport
 	b.WriteString("insert_batch_size: 10\ninsert_cache_size: 1000\nfind_batch_size: 10\nfind_limit: 5\nuse_findone_for_limit_one: true\n")
 	b.WriteString("op_timeout_ms: 500\nretry_attempts: 2\nretry_backoff_ms: 5\nstatus_refresh_rate_sec: 1\n\n")
 	b.WriteString("insights_enabled: true\ninsights_explain_enabled: true\n")
+	if ddl != "" {
+		b.WriteString("\n# Schema changes (DDL) from the oplog, in oplog order (ddl.json). Each runs once,\n")
+		b.WriteString("# spread evenly between start_after and the last stop_before of the run, while\n")
+		b.WriteString("# the workload runs. At the end renamed collections get their names back and\n")
+		b.WriteString("# what the DDL created is dropped (cleanup). See docs/ddl-workloads.md.\n")
+		fmt.Fprintf(&b, "ddl_workload:\n  enabled: true\n  ddl_path: %s\n  schedule: count\n  count: %d\n  start_after: \"10s\"\n  stop_before: \"10s\"\n  order: sequential\n", q(ddl), len(res.DDL))
+	}
 	return b.String()
 }
 

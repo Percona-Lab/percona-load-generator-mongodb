@@ -21,7 +21,7 @@ import (
 // passes fit in the duration, so they are not required to match.
 func TestWorkloadDeterministicIntegration(t *testing.T) {
 	client := connectIntegrationMongoOrSkip(t)
-	defer client.Disconnect(context.Background())
+	t.Cleanup(func() { _ = client.Disconnect(context.Background()) }) // after the database drops registered below
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 

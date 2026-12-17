@@ -23,9 +23,14 @@ import (
 const (
 	// FormatVersion identifies the file layout.
 	FormatVersion = "plgm-workload-record/1"
+	// FormatVersionDDL is the layout of a recording with DDL: the header's
+	// ddl block and ddl lines. Recordings without DDL keep FormatVersion,
+	// so an older reader refuses only the recordings it cannot replay.
+	FormatVersionDDL = "plgm-workload-record/2"
 
 	LineHeader  = "header"
 	LineOp      = "op"
+	LineDDL     = "ddl"
 	LineTrailer = "trailer"
 
 	StatusRecording = "recording"
@@ -114,6 +119,46 @@ type Header struct {
 	// (mongod logs or system.profile) instead of recorded by a run; the
 	// collection and query definition hashes are then empty.
 	Import *ImportInfo `json:"import,omitempty"`
+	// DDL is set when the run ran DDL during the workload (ddl_workload):
+	// the statements and the settings a replay needs. Each statement the run
+	// started is a ddl line.
+	DDL *DDLRecording `json:"ddl,omitempty"`
+}
+
+// DDLRecording is the DDL of a recorded run. Definitions is the DDL
+// definition file ({"ddl": [...]}); ddl lines name a statement by its index.
+type DDLRecording struct {
+	Definitions   json.RawMessage `json:"definitions"`
+	Source        string          `json:"source,omitempty"`
+	RenameMode    string          `json:"rename_mode"`
+	MaxConcurrent int             `json:"max_concurrent"`
+	Timeout       string          `json:"timeout"`
+	OnError       string          `json:"on_error"`
+	AtEnd         string          `json:"at_end"`
+	Cleanup       bool            `json:"cleanup"`
+}
+
+// DDLLine is one DDL statement the recorded run started, at OffsetUS from
+// the start of the workload (the same clock as op lines). Reverts and the
+// end-of-iteration renames back and cleanup follow from the definitions and
+// are not lines.
+type DDLLine struct {
+	Type     string `json:"type"`
+	OffsetUS int64  `json:"offset_us"`
+	// Iteration is 1-based in multi-iteration recordings and 0 otherwise.
+	Iteration int    `json:"iteration,omitempty"`
+	Index     int    `json:"index"`
+	Label     string `json:"label,omitempty"`
+	Op        string `json:"op"`
+	NS        string `json:"ns"`
+}
+
+// DDLIteration is the 1-based iteration of a DDL statement.
+func (l *DDLLine) DDLIteration() int {
+	if l.Iteration < 1 {
+		return 1
+	}
+	return l.Iteration
 }
 
 // ImportInfo describes the captured traffic an imported recording came from.
@@ -204,6 +249,8 @@ type Trailer struct {
 	// IterationOps counts operations per iteration in multi-iteration
 	// recordings.
 	IterationOps map[string]uint64 `json:"iteration_ops,omitempty"`
+	// DDLStatements counts ddl lines (recordings with DDL only).
+	DDLStatements uint64 `json:"ddl_statements,omitempty"`
 	// Waits, WaitTotalUS, and WaitMaxUS report how often and how long
 	// workers waited for the writer (backpressure block only).
 	Waits       uint64 `json:"waits,omitempty"`

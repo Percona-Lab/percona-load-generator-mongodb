@@ -118,6 +118,32 @@ const reportTemplate = `<!DOCTYPE html>
     {{range .OplogNotes}}<p class="muted">{{.}}</p>{{end}}
   </section>
   {{end}}
+  {{with .DDL}}
+  <section id="ddl-workload">
+    <h2>Schema Changes (DDL)</h2>
+    <div class="kv">
+      {{range .Items}}<div><span class="k">{{.Key}}</span><span>{{.Value}}</span></div>{{end}}
+    </div>
+    {{if .Statements}}
+    <table id="ddl-statements">
+      <thead><tr><th>Statement</th><th>Operation</th><th class="num">Runs</th><th class="num">Errors</th><th class="num">Skipped</th><th class="num">p50</th><th class="num">Max</th><th class="num">Traffic paused (max)</th></tr></thead>
+      <tbody>
+      {{range .Statements}}<tr><td>{{.Label}}{{if .FirstError}}<div class="muted">First error: {{.FirstError}}</div>{{end}}</td><td>{{.Operation}}</td><td class="num">{{.Runs}}</td><td class="num">{{.Errors}}</td><td class="num">{{.Skipped}}</td><td class="num">{{.P50}}</td><td class="num">{{.Max}}</td><td class="num">{{.MaxPause}}</td></tr>{{end}}
+      </tbody>
+    </table>
+    {{end}}
+    {{if .Latency}}
+    <h3>Latency during DDL vs the rest of the run (ms)</h3>
+    <table id="ddl-latency">
+      <thead><tr><th>Type</th><th class="num">Ops during</th><th class="num">p95</th><th class="num">p99</th><th class="num">Ops outside</th><th class="num">p95</th><th class="num">p99</th><th class="num">p99 change</th></tr></thead>
+      <tbody>
+      {{range .Latency}}<tr><td>{{.Type}}</td><td class="num">{{.DuringOps}}</td><td class="num">{{.DuringP95}}</td><td class="num">{{.DuringP99}}</td><td class="num">{{.OutsideOps}}</td><td class="num">{{.OutsideP95}}</td><td class="num">{{.OutsideP99}}</td><td class="num">{{.Change}}</td></tr>{{end}}
+      </tbody>
+    </table>
+    {{end}}
+    {{range .Notes}}<p class="muted">{{.}}</p>{{end}}
+  </section>
+  {{end}}
 
   <section>
     <h2>Latency by Operation (ms)</h2>

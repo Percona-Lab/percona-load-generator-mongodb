@@ -43,6 +43,10 @@ type recordingEntry struct {
 	Compression string `json:"compression,omitempty"`
 	Imported    bool   `json:"imported,omitempty"`
 	Outcomes    bool   `json:"outcomes,omitempty"`
+	// DDL is set for a recording with schema changes (ddl_workload), which
+	// replays only in timed mode; DDLStatements comes from the trailer.
+	DDL           bool    `json:"ddl,omitempty"`
+	DDLStatements *uint64 `json:"ddl_statements,omitempty"`
 	// Ops and Status come from the trailer of an uncompressed recording.
 	Ops    *uint64 `json:"ops,omitempty"`
 	Status string  `json:"status,omitempty"`
@@ -127,10 +131,14 @@ func describeRecording(path, name, source string, fi os.FileInfo) (recordingEntr
 	}
 	h := sum.Header
 	e.CreatedAt, e.PLGMVersion, e.Workers, e.Iterations = h.CreatedAt, h.PLGMVersion, h.Workers, h.Iterations
-	e.Compression, e.Imported, e.Outcomes = sum.Compression, h.Import != nil, h.Outcomes
+	e.Compression, e.Imported, e.Outcomes, e.DDL = sum.Compression, h.Import != nil, h.Outcomes, h.DDL != nil
 	if t := sum.Trailer; t != nil {
 		ops := t.Ops
 		e.Ops, e.Status = &ops, t.Status
+		if e.DDL {
+			n := t.DDLStatements
+			e.DDLStatements = &n
+		}
 	}
 	return e, true
 }

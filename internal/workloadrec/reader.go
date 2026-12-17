@@ -33,6 +33,18 @@ type FileInfo struct {
 	// iteration.
 	Iterations   int
 	IterationOps map[int]uint64
+	// DDL lists the DDL statements of a recording with DDL, in file order.
+	DDL []DDLLine
+}
+
+// SupportedFormat reports whether format is a recording layout this reader
+// understands.
+func SupportedFormat(format string) bool {
+	return format == FormatVersion || format == FormatVersionDDL
+}
+
+func unsupportedFormat(format string) error {
+	return fmt.Errorf("unsupported workload recording format %q (expected %q or %q)", format, FormatVersion, FormatVersionDDL)
 }
 
 type recordingFile struct {
@@ -146,8 +158,11 @@ func readHeader(lr *lineReader) (Header, string, error) {
 	if err := json.Unmarshal(b, &h); err != nil {
 		return h, "", fmt.Errorf("workload recording header: %w", err)
 	}
-	if h.Format != FormatVersion {
-		return h, "", fmt.Errorf("unsupported workload recording format %q (expected %q)", h.Format, FormatVersion)
+	if !SupportedFormat(h.Format) {
+		return h, "", unsupportedFormat(h.Format)
+	}
+	if (h.DDL != nil) != (h.Format == FormatVersionDDL) {
+		return h, "", fmt.Errorf("workload recording header: format %q does not match its ddl block", h.Format)
 	}
 	return h, HashBytes(b), nil
 }
@@ -253,6 +268,18 @@ func Scan(path string) (*FileInfo, error) {
 			if op.Worker > info.Workers {
 				info.Workers = op.Worker
 			}
+		case LineDDL:
+			if h.DDL == nil {
+				return nil, fmt.Errorf("line %d: ddl line in a recording without DDL", lr.line)
+			}
+			var l DDLLine
+			if err := json.Unmarshal(b, &l); err != nil {
+				return nil, fmt.Errorf("line %d: ddl: %w", lr.line, err)
+			}
+			if l.Index < 0 || l.Op == "" {
+				return nil, fmt.Errorf("line %d: ddl line without a statement", lr.line)
+			}
+			info.DDL = append(info.DDL, l)
 		case LineTrailer:
 			var tr Trailer
 			if err := json.Unmarshal(b, &tr); err != nil {
@@ -268,6 +295,9 @@ func Scan(path string) (*FileInfo, error) {
 		info.Status = info.Trailer.Status
 		if info.Trailer.Ops != info.Ops {
 			return nil, fmt.Errorf("trailer counts %d operations but the file has %d", info.Trailer.Ops, info.Ops)
+		}
+		if h.DDL != nil && info.Trailer.DDLStatements != uint64(len(info.DDL)) {
+			return nil, fmt.Errorf("trailer counts %d DDL statements but the file has %d", info.Trailer.DDLStatements, len(info.DDL))
 		}
 	}
 	return info, nil

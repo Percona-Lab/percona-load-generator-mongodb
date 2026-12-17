@@ -5,6 +5,31 @@ For each new release, add a new `## vX.Y.Z` section at the top. The release work
 
 ---
 
+## v7.6.0 - DDL during the workload
+
+**New: `ddl_workload`**
+- A DDL definition file (`ddl_path`, like the collection and query definition files) lists `createIndex`, `dropIndex`, `createCollection`, `createView`, `collMod`, and `renameCollection` statements. They run while the workers run, on their own schedule (`interval` + `jitter`, or `count` spread evenly, between `start_after` and `stop_before`), not as part of the operation mix.
+- Statements that would break the workload are refused when the file loads: dropping a workload collection, `dropDatabase`, renames with `dropTarget` or to another database, dropping the collection definition's indexes. `dropCollection` only drops collections the DDL workload created in the same run.
+- Renames of workload collections are allowed: the running workload follows the new name. Traffic to the collection pauses briefly while it is renamed (`rename_mode: coordinated`), so no operation fails or creates a stray collection under the old name.
+- `revert` undoes a statement after a delay. At the end of each iteration renamed collections are renamed back and, with `cleanup: true` (default), created indexes, collections, and views are dropped, also when the run is stopped or fails.
+- `max_concurrent`, `timeout`, `on_error`, `at_end`, `order` (sequential or weighted random), `recover_renames` for collections a killed run left renamed. `PLGM_DDL_*` environment overrides.
+- The CLI summary has a DDL section: runs, errors, and durations per statement, renames with how long they paused traffic, and cleanup. DDL is not counted in throughput or latency.
+- Latency during DDL: operations that overlapped a running statement or scheduled revert are compared with the rest of the run (ops, avg, p95, p99, p99 change per operation type), with the share of the workload time DDL ran. In the CLI summary, the Web UI, the HTML report, and Download Summary.
+
+**Notes**
+- `rename_mode: live` renames without pausing traffic: operations that still use the old name fail (counted), and collections they create under it (strays) are counted with their documents and dropped at the end, before the collection gets its name back.
+- Web UI: **Schema Changes (DDL)** card (Advanced level; Generic, Custom, Record, Oplog), DDL files in the definition library (`/api/ddl-definitions`, checked on upload), the leftover check before setup, and a DDL line in Completed Runs (statements, failures, renames, strays, p99 change during DDL); Compare Runs lists the DDL settings.
+- The live charts mark each DDL statement (failures in red); a **Schema changes (DDL)** card under the charts and a **Schema Changes (DDL)** section in the HTML report show the statements and the latency comparison, also for stored runs.
+- Recording with `ddl_workload` on keeps the DDL in the recording (format `plgm-workload-record/2`; recordings without DDL stay `/1`). A replay repeats it only in timed mode (`workload_replay_mode: timed`), each statement at its recorded time among the same operations; a `per_worker` replay of such a recording is refused before setup with a message that says so. The Web UI marks these recordings, explains the behavior under Replay Mode, offers **Use Timed**, and blocks Launch until Timed is chosen.
+- Multi-target replay of a recording with DDL: each target replays it with its own name map and scheduler, on the recorded clock, after its own leftover check.
+- `plgm oplog import --ddl` writes `ddl.json` from the oplog's schema changes (in oplog order, run once each during the workload by a generated `ddl_workload` section); indexes the oplog builds are built during the run. Refused changes and those holding values (validators, view pipelines) are listed, not written.
+- Web UI oplog import: **Run the Oplog's Schema Changes During the Workload** saves the oplog's DDL to the library and turns on Schema Changes (DDL) with it when the workload is chosen; any DDL file can also run with an oplog workload.
+- Deterministic traffic with DDL, also on several servers: every server runs the same seeded DDL schedule with its own name map; each is checked for leftovers before setup. Deterministic workers pause for coordinated renames and never use the fast path on a renamed collection.
+- Sample DDL files for every collection file in `resources/collections` (`resources/ddl/samples`, with `resources/ddl/README.md` on the format and where to put a file); screenshots of the Schema Changes (DDL) card and the oplog import option in the docs.
+- Tested on a two-shard MongoDB 8.0 cluster (renames of sharded collections keep their shard key).
+
+---
+
 ## v7.5.0 - Set the share of traffic to recent and historical data
 
 Choose how much of the traffic reaches recent data and how much reaches history ([#6](https://github.com/Percona-Lab/percona-load-generator-mongodb/issues/6), requested by [@zelmario](https://github.com/zelmario)).

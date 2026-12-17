@@ -34,12 +34,12 @@ test('Basic shows only basic settings; Advanced and Expert add a category list',
     assert.equal(doc.getElementById('settingsBody').classList.contains('has-nav'), true);
     assert.deepEqual(navGroups(doc), ['basic', 'execution', 'reproducibility', 'history']);
     assert.equal(selectedGroup(doc), 'execution', 'opening a level shows the first category it adds');
-    assert.deepEqual(shownCards(w, doc), ['Client Pacing & Access Pattern']);
+    assert.deepEqual(shownCards(w, doc), ['Client Pacing & Access Pattern', 'Schema Changes (DDL)']);
 
     w.toggleTier('expert');
     assert.deepEqual(navGroups(doc), ['basic', 'connection', 'execution', 'reproducibility', 'explain', 'history']);
     assert.equal(selectedGroup(doc), 'execution', 'the category stays when another level opens');
-    assert.deepEqual(shownCards(w, doc), ['Execution / Runtime Tuning', 'Client Pacing & Access Pattern', 'Sharding Strategy', 'Debug / Experimental']);
+    assert.deepEqual(shownCards(w, doc), ['Execution / Runtime Tuning', 'Client Pacing & Access Pattern', 'Schema Changes (DDL)', 'Sharding Strategy', 'Debug / Experimental']);
 
     doc.getElementById('snav-basic').click();
     assert.deepEqual(shownCards(w, doc), ['Save & Load Run Settings', 'Target Connection', 'Workload Control', 'Data & Query Definitions', 'Operation Mix Allocation', 'Export & Reporting', 'Insights Capture (Sampling & Retention)', 'Post-Run Explain']);

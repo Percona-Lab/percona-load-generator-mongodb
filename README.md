@@ -87,6 +87,7 @@ Each guide explains a feature, shows how to set it up in the Web UI step by step
 | [Concurrency Sweep](./docs/concurrency-sweep.md) | Run the same workload at 4, 8, 16, 32 workers, one run each, and see where more workers stop helping |
 | [Compare Runs](./docs/compare-runs.md) | Throughput and latency of several runs or servers on the same charts, with examples; saving and loading run settings is in the Web UI guide |
 | [Trends and History](./docs/trends-and-history.md) | Run history, labels and pinning, comparing runs, run matrix, sharing, and where history is stored |
+| [DDL During the Workload](./docs/ddl-workloads.md) | Run index builds, collMod, collection creation, and renames while the workers run, from a DDL definition file (`ddl_workload`) |
 | [Oplog Workloads](./docs/oplog-workloads.md) | Build a workload from an oplog's writes (namespaces you choose, no values kept), from the Web UI or `plgm oplog scan`/`import` |
 | [Record and Replay](./docs/record-and-replay.md) | Upgrade testing: recording, replaying, deterministic traffic, outcomes, comparing replays, multi-target replay, and importing captured traffic |
 | [Reports and Exports](./docs/reports-and-exports.md) | CSV metrics export, JSON summary, and HTML run report |

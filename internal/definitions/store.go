@@ -23,6 +23,8 @@ type Kind string
 const (
 	KindQuery      Kind = "query"
 	KindCollection Kind = "collection"
+	// KindDDL is a DDL definition file (ddl_workload).
+	KindDDL Kind = "ddl"
 )
 
 // ContentVersionOrderedSorts marks content canonicalized with sort
@@ -569,6 +571,15 @@ func ValidateContent(kind Kind, raw []byte) (string, error) {
 			return "", err
 		}
 		return marshalCanonical(parsed)
+	case KindDDL:
+		defs, err := config.ParseDDLBytes(raw)
+		if err != nil {
+			return "", fmt.Errorf("invalid DDL definition JSON: %w", err)
+		}
+		if _, err := config.CheckDDLSyntax(defs); err != nil {
+			return "", err
+		}
+		return marshalCanonical(config.DDLFile{DDL: defs})
 	default:
 		return "", fmt.Errorf("unsupported definition type %q", kind)
 	}
@@ -634,7 +645,7 @@ func rejectDuplicateQueryNames(queries []config.QueryDefinition) error {
 
 func validateKind(kind Kind) error {
 	switch kind {
-	case KindQuery, KindCollection:
+	case KindQuery, KindCollection, KindDDL:
 		return nil
 	default:
 		return fmt.Errorf("unsupported definition type %q", kind)

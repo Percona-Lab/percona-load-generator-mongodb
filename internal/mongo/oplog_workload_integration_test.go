@@ -29,7 +29,7 @@ import (
 // exist, and no canary value reached the definitions.
 func TestOplogWorkloadIntegration(t *testing.T) {
 	client := connectIntegrationMongoOrSkip(t)
-	defer client.Disconnect(context.Background())
+	t.Cleanup(func() { _ = client.Disconnect(context.Background()) }) // after the database drops registered below
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
 

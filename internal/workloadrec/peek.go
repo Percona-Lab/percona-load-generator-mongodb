@@ -65,8 +65,8 @@ func PeekRecording(path string) (*Summary, error) {
 	if err := json.Unmarshal(b, &s.Header); err != nil {
 		return nil, fmt.Errorf("workload recording header: %w", err)
 	}
-	if s.Header.Format != FormatVersion {
-		return nil, fmt.Errorf("unsupported workload recording format %q (expected %q)", s.Header.Format, FormatVersion)
+	if !SupportedFormat(s.Header.Format) {
+		return nil, unsupportedFormat(s.Header.Format)
 	}
 	if compression == CompressionNone {
 		s.Trailer = peekTrailer(f)

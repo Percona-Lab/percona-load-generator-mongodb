@@ -298,7 +298,9 @@ func newDetWorker(id int, wCfg workloadConfig) *detWorker {
 	}
 	w.rng = rand.New(&w.src)
 	w.faker = &gofakeit.Faker{Rand: w.rng}
-	if len(wCfg.collections) > 0 && fastPathAllowed(wCfg.collections[0]) {
+	// As in the generic runner, a collection the DDL file renames never
+	// takes the fast path: its prebuilt commands carry the collection name.
+	if len(wCfg.collections) > 0 && fastPathAllowed(wCfg.collections[0]) && !wCfg.ddl.renames(wCfg.collections[0]) {
 		col := wCfg.collections[0]
 		setup := &gofakeit.Faker{Rand: rand.New(&splitMix64{s: deriveOpSeed(run.seed, run.iteration, id, 0)})}
 		gen := func() map[string]interface{} { return workloads.GenerateDocumentWithFaker(col, wCfg.appConfig, setup) }
@@ -635,7 +637,9 @@ func executeDeterministicOp(ctx context.Context, wCfg workloadConfig, w *detWork
 		ok, op.shape = runTransaction(ctx, w.id, wCfg, nil, op.txOps, out), transactionShapeKey
 	default:
 		var opID opIdentity
-		ok, opID = executeStandard(ctx, wCfg, &op.req, start, out)
+		// Gated: a coordinated rename pauses the operation instead of
+		// letting it write to the old name.
+		ok, opID = executeGated(ctx, wCfg, &op.req, start, out)
 		op.shape = opID.shapeKey
 		if recording {
 			recordOp(wCfg, workloadrec.Entry{Worker: w.id, NS: op.ns, Op: op.opType, OK: ok, Existing: op.req.usedExisting, Query: recordQueryRef(op.req.q, opID), Shape: recordShapeRef(opID), Command: op.command, Outcome: out}, start)

@@ -48,6 +48,35 @@ func TestSweepLevelLabelKeepsTheWorkerCount(t *testing.T) {
 	}
 }
 
+// After a sweep the page must get back the label the user typed, not the
+// last level's "<label> - N workers", or the next run reuses that name.
+func TestGetConfigReturnsTypedLabelAfterSweep(t *testing.T) {
+	label := func(s *WebServer) string {
+		rec := httptest.NewRecorder()
+		s.handleGetConfig(rec, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+		var got config.AppConfig
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got.TrendRunLabel
+	}
+	for _, tc := range []struct{ typed, base string }{
+		{"T1-cpu", "T1-cpu"},
+		{"", "Sweep 2026-12-15 14:00"},
+	} {
+		s := NewServer(&config.AppConfig{TrendRunLabel: sweepLevelLabel(tc.base, 128)})
+		s.sweep = &sweepRun{Label: tc.base, FormLabel: tc.typed, Workers: []int{8, 128}}
+		if got := label(s); got != tc.typed {
+			t.Errorf("typed %q: page got %q", tc.typed, got)
+		}
+		// A label the user set after the sweep is left alone.
+		s.AppConfig.TrendRunLabel = "T2-ram"
+		if got := label(s); got != "T2-ram" {
+			t.Errorf("later label replaced: got %q", got)
+		}
+	}
+}
+
 // sweepSeams runs every level instantly and records the worker count and the
 // label each level started with.
 func sweepSeams(t *testing.T, mu *sync.Mutex, seen *[]int, labels *[]string, onRun func(level int, ctx context.Context) error) {

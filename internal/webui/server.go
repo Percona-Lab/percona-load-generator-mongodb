@@ -96,6 +96,8 @@ type WebServer struct {
 	oplogState *oplogState
 	// dashboardOplog is the oplog workload of the current run, if any.
 	dashboardOplog *OplogWorkload
+	// dashboardDDL names the DDL definition of the current run, if any.
+	dashboardDDL string
 	// recordingDirs are listed by /api/recordings (from the startup
 	// config); sessionRecordings are files record runs wrote, oldest first.
 	recordingDirs     []string
@@ -323,6 +325,8 @@ func (s *WebServer) Start(port int) error {
 	mux.HandleFunc("/api/query-definitions/", s.handleQueryDefinitionItem)
 	mux.HandleFunc("/api/collection-definitions", s.handleCollectionDefinitions)
 	mux.HandleFunc("/api/collection-definitions/", s.handleCollectionDefinitionItem)
+	mux.HandleFunc("/api/ddl-definitions", s.handleDDLDefinitions)
+	mux.HandleFunc("/api/ddl-definitions/", s.handleDDLDefinitionItem)
 
 	// TLS is opt-in. The default is plain HTTP bound to loopback, which browsers
 	// treat as a secure context and serve WITHOUT certificate warnings. TLS on a
@@ -386,6 +390,9 @@ func (s *WebServer) handleGetConfig(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	s.mu.Lock()
 	safeCfg := *s.AppConfig
+	if sw := s.sweep; sw != nil && sw.isLevelLabel(safeCfg.TrendRunLabel) {
+		safeCfg.TrendRunLabel = sw.FormLabel
+	}
 	if r.URL.Query().Get("defaults") == "1" {
 		safeCfg = s.startupConfig
 	}
@@ -413,15 +420,29 @@ func (s *WebServer) handleCollectionDefinitionItem(w http.ResponseWriter, r *htt
 	s.handleDefinitionItem(w, r, definitions.KindCollection, id)
 }
 
+// DDL definition files (ddl_workload) live in the same library. There is
+// no built-in one.
+func (s *WebServer) handleDDLDefinitions(w http.ResponseWriter, r *http.Request) {
+	s.handleDefinitionCollection(w, r, definitions.KindDDL)
+}
+
+func (s *WebServer) handleDDLDefinitionItem(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimPrefix(r.URL.Path, "/api/ddl-definitions/")
+	s.handleDefinitionItem(w, r, definitions.KindDDL, id)
+}
+
 func (s *WebServer) handleDefinitionCollection(w http.ResponseWriter, r *http.Request, kind definitions.Kind) {
 	switch r.Method {
 	case http.MethodGet:
-		builtin, err := s.builtinDefinition(kind, false)
-		if err != nil {
-			writeAPIError(w, http.StatusBadRequest, err.Error())
-			return
+		defs := []definitions.Definition{}
+		if kind != definitions.KindDDL {
+			builtin, err := s.builtinDefinition(kind, false)
+			if err != nil {
+				writeAPIError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			defs = append(defs, builtin)
 		}
-		defs := []definitions.Definition{builtin}
 		if s.DefinitionStore != nil {
 			stored, err := s.DefinitionStore.List(kind)
 			if err != nil {
@@ -974,6 +995,7 @@ func (s *WebServer) handleStartRun(w http.ResponseWriter, r *http.Request) {
 		cfg.IntervalDelay = v
 	}
 	applyLoadProfileForm(cfg, r)
+	applyDDLForm(cfg, r)
 	if err := applyWorkloadRecordForm(cfg, r.Form); err != nil {
 		s.abortRun("Invalid workload record/replay settings: " + err.Error())
 		writeStartError(w, http.StatusBadRequest, err.Error())
@@ -1058,6 +1080,7 @@ func (s *WebServer) handleStartRun(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.dashboardMode = mode
 	s.dashboardOplog = oplogRun
+	s.dashboardDDL = ""
 	s.mu.Unlock()
 
 	var customCollections *config.CollectionsFile
@@ -1286,6 +1309,12 @@ func (s *WebServer) handleStartRun(w http.ResponseWriter, r *http.Request) {
 		writeStartError(w, http.StatusBadRequest, msg)
 		return
 	}
+	if err := config.ValidateDDLWorkload(cfg); err != nil {
+		msg := "invalid Schema Changes (DDL) settings: " + err.Error()
+		s.abortRun(msg)
+		writeStartError(w, http.StatusBadRequest, msg)
+		return
+	}
 	if cfg.WorkloadReplayEnabled && replayUpload == "" {
 		if err := checkReplayRecording(strings.TrimSpace(cfg.WorkloadReplayPath)); err != nil {
 			msg := "invalid workload record/replay settings: " + err.Error()
@@ -1293,6 +1322,13 @@ func (s *WebServer) handleStartRun(w http.ResponseWriter, r *http.Request) {
 			writeStartError(w, http.StatusBadRequest, msg)
 			return
 		}
+	}
+	// A replay repeats the DDL its recording holds, in timed mode only.
+	replayDDL, err := mongo.CheckReplayDDL(cfg)
+	if err != nil {
+		s.abortRun(err.Error())
+		writeStartError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	genDir := "."
 	if dirs := s.recordingDirs; len(dirs) > 0 {
@@ -1526,6 +1562,24 @@ func (s *WebServer) handleStartRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	queriesCfg.Queries = boundQueries
+	var ddlDefs []config.DDLDefinition
+	if cfg.DDLEnabled() {
+		defs, name, warnings, err := s.loadRunDDL(r, collectionsCfg.Collections)
+		if err != nil {
+			s.abortRun(err.Error())
+			cancel()
+			writeStartError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		ddlDefs = defs
+		s.mu.Lock()
+		s.dashboardDDL = name
+		s.addLifecycleEventLocked("config", fmt.Sprintf("Schema changes (DDL): %d statement(s) from %q, %s", len(defs), name, ddlSettingsLabel(cfg.DDLWorkload)))
+		for _, w := range warnings {
+			s.addLifecycleEventLocked("config", "DDL warning: "+w)
+		}
+		s.mu.Unlock()
+	}
 	dbName := collectionsCfg.Collections[0].DatabaseName
 	s.mu.Lock()
 	s.setLifecycleStepLocked("Connecting to database", 3, 5)
@@ -1535,7 +1589,11 @@ func (s *WebServer) handleStartRun(w http.ResponseWriter, r *http.Request) {
 
 	if multitarget.Enabled(cfg) {
 		replayHandedOff = true
-		s.startMultiTarget(w, ctx, cancel, cfg, collectionsCfg, queriesCfg, dbName, replayUpload, generated)
+		mtCtx := ctx
+		if len(ddlDefs) > 0 {
+			mtCtx = mongo.WithDDLWorkload(ctx, ddlDefs)
+		}
+		s.startMultiTarget(w, mtCtx, cancel, cfg, collectionsCfg, queriesCfg, dbName, replayUpload, generated)
 		return
 	}
 
@@ -1604,6 +1662,21 @@ func (s *WebServer) handleStartRun(w http.ResponseWriter, r *http.Request) {
 		s.setLifecycleStepProgressLocked(0, len(collectionsCfg.Collections))
 		s.addLifecycleEventLocked("init", fmt.Sprintf("Preparing %d collections", len(collectionsCfg.Collections)))
 		s.mu.Unlock()
+		leftoverDefs := ddlDefs
+		if len(replayDDL) > 0 {
+			leftoverDefs = replayDDL
+		}
+		if len(leftoverDefs) > 0 {
+			// Before setup, which would create an empty collection under
+			// the name an earlier run left renamed.
+			if err := checkDDLLeftoversFn(ctx, benchConn.Database, leftoverDefs, cfg.DDLWorkload != nil && cfg.DDLWorkload.RecoverRenames); err != nil {
+				s.mu.Lock()
+				s.LastError = err.Error()
+				s.setLifecyclePhaseLocked("failed", "Initialization failed: a collection is still renamed from an earlier run")
+				s.mu.Unlock()
+				return
+			}
+		}
 		if err := createCollectionsFn(ctx, benchConn.Database, collectionsCfg, cfg.DropCollections); err != nil {
 			msg := fmt.Sprintf("Failed to create collections: %v", err)
 			log.Println("UI Run Error:", msg)
@@ -1711,6 +1784,9 @@ func (s *WebServer) handleStartRun(w http.ResponseWriter, r *http.Request) {
 		iterations := config.RunIterations(cfg)
 		runCtx, finishRecording := mongo.WithWorkloadRecordingSession(ctx)
 		defer finishRecording()
+		if len(ddlDefs) > 0 {
+			runCtx = mongo.WithDDLWorkload(runCtx, ddlDefs)
+		}
 
 		for i := 1; i <= iterations; i++ {
 			if ctx.Err() != nil {
@@ -1899,6 +1975,7 @@ func (s *WebServer) handleStats(w http.ResponseWriter, r *http.Request) {
 	outcomeFile := runOutcomeFile(s.AppConfig)
 	recordingFile := runRecordingFile(s.AppConfig)
 	oplogRun := s.dashboardOplog
+	ddlCfg, ddlName := s.AppConfig, s.dashboardDDL
 	curIter := s.CurrentIteration
 	totIter := s.TotalIterations
 	isWait := s.IsWaiting
@@ -2148,6 +2225,9 @@ func (s *WebServer) handleStats(w http.ResponseWriter, r *http.Request) {
 	if oplogRun != nil {
 		statsResp["oplogWorkload"] = newOplogRunSummary(oplogRun)
 	}
+	if sum := newDDLRunSummary(ddlCfg, ddlName, collector); sum != nil {
+		statsResp["ddl"] = sum
+	}
 	json.NewEncoder(w).Encode(statsResp)
 }
 
@@ -2252,6 +2332,7 @@ func (s *WebServer) buildReportData() report.ReportData {
 	completedAt := s.CompletedAt
 	plan := s.multiTarget
 	oplogRun := s.dashboardOplog
+	ddlName := s.dashboardDDL
 	s.mu.Unlock()
 
 	data := report.ReportData{
@@ -2330,6 +2411,7 @@ func (s *WebServer) buildReportData() report.ReportData {
 		if oplogRun != nil {
 			data.OplogItems, data.OplogNotes = newOplogRunSummary(oplogRun).reportItems()
 		}
+		data.DDL = newDDLRunSummary(cfg, ddlName, collector).reportSection()
 		for _, hp := range collector.LatencyHeatmap() {
 			data.Heatmap = append(data.Heatmap, report.HeatmapPoint{
 				ElapsedSec: hp.ElapsedSec, Count: hp.Count, P50: hp.P50, P95: hp.P95, P99: hp.P99, Max: hp.Max,
