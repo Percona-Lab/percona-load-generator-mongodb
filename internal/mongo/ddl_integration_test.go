@@ -29,7 +29,12 @@ func TestDDLWorkloadIntegration(t *testing.T) {
 // TestDDLWorkloadShardedIntegration runs the same DDL on a sharded workload
 // collection through mongos (coordinated and live renames): the collection
 // is renamed and renamed back while sharded, and stays sharded on its key.
+// Opt-in like the other mongos test: CI runs replica sets with
+// PLGM_IT_REQUIRE_MONGO set, where a missing mongos must skip, not fail.
 func TestDDLWorkloadShardedIntegration(t *testing.T) {
+	if !integrationBoolEnv("PLGM_IT_ENABLE_MONGOS_SHARD_TEST") {
+		t.Skip("skipping sharded DDL integration test: set PLGM_IT_ENABLE_MONGOS_SHARD_TEST=true and point PLGM_IT_MONGO_URI at a mongos")
+	}
 	client := connectIntegrationMongoOrSkip(t)
 	requireMongosOrSkip(t, client)
 	requireShardingPrivilegesOrSkip(t, client)
